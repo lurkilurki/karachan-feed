@@ -6,12 +6,18 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.media.AudioManager
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
+import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -27,6 +33,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
@@ -81,10 +88,18 @@ class MainActivity : Activity() {
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.safeBrowsingEnabled = true
             settings.setSupportMultipleWindows(false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                @Suppress("DEPRECATION")
+                settings.forceDark = WebSettings.FORCE_DARK_OFF
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                settings.isAlgorithmicDarkeningAllowed = false
+            }
             // Without this Android frees the page soon after the app goes to the background.
             setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             addJavascriptInterface(saver, "KaraSaver")
             addJavascriptInterface(Theme(), "KaraTheme")
+            addJavascriptInterface(Host(), "KaraHost")
             if (atDocumentStart) WebViewCompat.addDocumentStartJavaScript(this, feedScript, SITE_ORIGINS)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -235,6 +250,18 @@ class MainActivity : Activity() {
         // Android 15 and later ignore these and show the window background instead.
         window.statusBarColor = color
         window.navigationBarColor = color
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.setSystemBarsAppearance(
+                0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = window.decorView.systemUiVisibility and
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() and
+                View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+        }
     }
 
     private fun handleBack() {
@@ -254,6 +281,73 @@ class MainActivity : Activity() {
             prefs.edit().putString("theme", name).apply()
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) applyTheme()
+            }
+        }
+    }
+
+    /** Page-driven clipboard, share sheet, and confirmation. Same token rule as MediaSaver. */
+    inner class Host {
+        private val tokenBytes = saveToken.toByteArray(Charsets.UTF_8)
+        private var lastToast = 0L
+
+        private fun valid(token: String?): Boolean {
+            if (token.isNullOrEmpty()) return false
+            return MessageDigest.isEqual(tokenBytes, token.toByteArray(Charsets.UTF_8))
+        }
+
+        @JavascriptInterface
+        fun haptic(token: String) {
+            if (!valid(token)) return
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                web.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            }
+        }
+
+        @JavascriptInterface
+        fun toast(token: String, message: String) {
+            if (!valid(token)) return
+            val clean = message.replace(Regex("\\s+"), " ").trim().take(80)
+            if (clean.isEmpty()) return
+            val now = SystemClock.uptimeMillis()
+            if (now - lastToast < 400) return
+            lastToast = now
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    Toast.makeText(this@MainActivity, clean, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun copy(token: String, text: String) {
+            if (!valid(token)) return
+            val clean = text.replace("\u0000", "").trim().take(8_000)
+            if (clean.isEmpty()) return
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val clipboard = getSystemService(ClipboardManager::class.java) ?: return@runOnUiThread
+                clipboard.setPrimaryClip(ClipData.newPlainText("post", clean))
+                Toast.makeText(this@MainActivity, "Skopiowano", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun share(token: String, url: String) {
+            if (!valid(token) || url.length > 2_000) return
+            val uri = Uri.parse(url)
+            if (!isSite(uri)) return
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, uri.toString())
+                }
+                try {
+                    startActivity(Intent.createChooser(send, "Udostępnij"))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(this@MainActivity, "Brak aplikacji do udostępnienia", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }

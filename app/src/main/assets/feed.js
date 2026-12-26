@@ -15,8 +15,19 @@
     begin: bridge.begin.bind(bridge), append: bridge.append.bind(bridge), finish: bridge.finish.bind(bridge),
   };
   const _theme = window.KaraTheme;
+  const hostBridge = window.KaraHost;
+  const _host = hostBridge && {
+    toast: hostBridge.toast.bind(hostBridge),
+    haptic: hostBridge.haptic.bind(hostBridge),
+    copy: hostBridge.copy.bind(hostBridge),
+    share: hostBridge.share.bind(hostBridge),
+  };
+  let soundOn = true;
+  try { if (localStorage.karaMuted === '1') soundOn = false; } catch { /* storage off */ }
 
   const SAVE_TOKEN = '@SAVE_TOKEN@';
+  // Same rule as saving: the token is only real when MainActivity injected this script at document start.
+  const hostReady = Boolean(_host && SAVE_TOKEN && SAVE_TOKEN.indexOf('@') === -1);
   const EXPECTED_ORIGINS = '@ORIGINS@';
   // Enforce the expected origins when injected by MainActivity.kt (unreplaced in local tests).
   if (EXPECTED_ORIGINS !== '@' + 'ORIGINS' + '@' && !EXPECTED_ORIGINS.split(' ').includes(location.origin)) return;
@@ -288,11 +299,19 @@
     .row.target { background: var(--mark); }
     .posts h3 { padding: 18px 16px 4px; color: var(--dim); font-size: 14px; }
     .board { display: block; width: 100%; padding: 0 16px; text-align: left; font-weight: 400; }
+    .board[hidden] { display: none; }
     .board b { display: inline-block; min-width: 64px; }
     .swatch { display: inline-block; width: 28px; height: 28px; margin-right: 16px; border: 2px solid var(--ref); border-radius: 50%; background: var(--bg); vertical-align: middle; }
     .thumb { position: relative; width: 130px; height: 130px; margin: 8px 8px 0 0; padding: 0; border-radius: 10px; overflow: hidden; background: #8883; }
     .thumb img { width: 100%; height: 100%; object-fit: cover; }
     .thumb span { position: absolute; left: 6px; bottom: 6px; padding: 1px 6px; border-radius: 6px; background: #000a; color: #fff; font-size: 12px; }
+    .dots { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); z-index: 2; padding: 2px 10px; border-radius: 999px;
+            background: var(--chip); color: var(--fg); font: 600 12px sans-serif; pointer-events: none; }
+    .tools { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; }
+    .tools button { min-width: 0; min-height: 36px; padding: 0; color: var(--ref); font-size: 14px; }
+    .find { display: block; width: calc(100% - 32px); margin: 12px 16px 4px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line);
+            border-radius: 12px; background: var(--chip); color: var(--fg); font: 16px sans-serif; }
+    .find::placeholder { color: var(--dim); }
     .message { position: absolute; top: 0; right: 0; bottom: 0; left: 0; padding: 64px 24px 24px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
     .message > :first-child { margin-top: auto; } .message > :last-child { margin-bottom: auto; }
     .primary { background: var(--accent); color: var(--on-accent); border-radius: 12px; }
@@ -328,6 +347,7 @@
     const top = layers[layers.length - 1];
     if (document.hidden || top?.classList.contains('shade')) return;
     (top || root).querySelector('.feed')?.querySelectorAll('video[data-visible="1"]:not([data-held="1"])').forEach(v => {
+      v.muted = !soundOn;
       if (!v.getAttribute('src') && v.dataset.src) v.src = v.dataset.src;
       v.play().catch(() => {});
     });
@@ -518,6 +538,10 @@
       id = -1;
       if (!_saver.finish(SAVE_TOKEN, opened, true)) throw new Error('błąd zapisu');
       label('✅', 'Zapisano');
+      buzz();
+      if (hostReady) {
+        try { _host.toast(SAVE_TOKEN, 'Zapisano w galerii'); } catch { /* bridge gone */ }
+      }
     } catch {
       stop.abort(); // the rest of the file is not needed
       if (id >= 0) _saver.finish(SAVE_TOKEN, id, false);
@@ -532,6 +556,34 @@
     }, 2500);
   }
 
+  function buzz() {
+    if (!hostReady) return;
+    try { _host.haptic(SAVE_TOKEN); } catch { /* bridge gone */ }
+  }
+
+  function copyText(value) {
+    const clean = String(value || '').replace(/\u0000/g, '').trim().slice(0, 8000);
+    if (!clean) return;
+    if (hostReady) {
+      try { _host.copy(SAVE_TOKEN, clean); buzz(); return; } catch { /* fall through */ }
+    }
+    navigator.clipboard?.writeText(clean).catch(() => {});
+  }
+
+  function shareLink(url) {
+    if (hostReady) {
+      try { _host.share(SAVE_TOKEN, url); buzz(); return; } catch { /* fall through */ }
+    }
+    copyText(url);
+  }
+
+  function toggleSound() {
+    soundOn = !soundOn;
+    try { localStorage.karaMuted = soundOn ? '0' : '1'; } catch { /* storage off */ }
+    root.querySelectorAll('video').forEach(v => { v.muted = !soundOn; });
+    root.querySelectorAll('.mute b').forEach(icon => { icon.textContent = soundOn ? '🔊' : '🔇'; });
+  }
+
   function slide(url, thumb) {
     const isVideo = isVideoUrl(url);
     const el = isVideo
@@ -539,11 +591,15 @@
       : make('img', { alt: 'Obraz z posta' });
     el.dataset.src = url;
     if (thumb) el.dataset.thumb = thumb;
-    if (isVideo) el.onclick = () => {
-      el.dataset.held = el.paused ? '' : '1'; // paused by hand: playVisible leaves it alone until it is swiped away
-      if (el.paused) el.play().catch(() => {});
-      else el.pause();
-    };
+    if (isVideo) {
+      el.muted = !soundOn;
+      if ('disablePictureInPicture' in el) el.disablePictureInPicture = true;
+      el.onclick = () => {
+        el.dataset.held = el.paused ? '' : '1'; // paused by hand: playVisible leaves it alone until it is swiped away
+        if (el.paused) el.play().catch(() => {});
+        else el.pause();
+      };
+    }
     const box = make('div', { className: 'slide' }, el);
     let errGen = 0;
     let errAbort = null;
@@ -631,11 +687,38 @@
       // Only a real tap saves; the site's own scripts cannot press this button.
       save.addEventListener('click', event => { if (event.isTrusted) saveFile([...post.files.keys()][index()], save); });
       rail.append(save);
+      if ([...post.files.keys()].some(isVideoUrl)) {
+        const mute = make('button', { className: 'mute' }, make('b', {}, soundOn ? '🔊' : '🔇'), 'Dźwięk');
+        mute.addEventListener('click', event => { if (event.isTrusted) toggleSound(); });
+        rail.append(mute);
+      }
+      if (post.files.size > 1) {
+        const badge = make('div', { className: 'dots' }, `1 / ${post.files.size}`);
+        el.append(badge);
+        strip.addEventListener('scroll', () => {
+          const at = Math.min(post.files.size, index() + 1);
+          badge.textContent = `${at} / ${post.files.size}`;
+        }, { passive: true });
+      }
     }
     const threadUrl = post.thread ? safeUrl(post.thread) : null;
     if (isSameOrigin(threadUrl) && isHttpUrl(threadUrl)) {
       rail.append(make('button', { className: 'open', onclick: () => openThread(post) }, make('b', {}, '💬'), 'Wątek'));
     }
+    const tools = make('div', { className: 'tools' });
+    if (text) {
+      tools.append(button('Kopiuj', event => {
+        if (!event.isTrusted) return;
+        copyText([...el.querySelectorAll('.text')].map(plainText).join('\n'));
+      }));
+    }
+    if (isSameOrigin(threadUrl) && isHttpUrl(threadUrl)) {
+      tools.append(button('Link', event => {
+        if (!event.isTrusted) return;
+        shareLink(threadUrl.href);
+      }));
+    }
+    if (tools.childNodes.length) el.querySelector('.info').append(tools);
     el.append(rail);
     return el;
   }
@@ -661,11 +744,17 @@
       }
     };
     // Posts added during a fast swipe can leave the feed resting between two cards; finish the move.
-    el.onscrollend = () => {
+    const settleSnap = () => {
       if (!el.clientHeight) return;
       const targetTop = Math.round(el.scrollTop / el.clientHeight) * el.clientHeight;
       if (Math.abs(el.scrollTop - targetTop) > 2) el.scrollTo({ top: targetTop, behavior: 'smooth' });
     };
+    let snapTimer;
+    if ('onscrollend' in el) el.onscrollend = settleSnap;
+    else el.addEventListener('scroll', () => {
+      clearTimeout(snapTimer);
+      snapTimer = setTimeout(settleSnap, 140);
+    }, { passive: true });
     const updateCaptions = () => {
       // Measure everything first, then change it, so the browser lays the page out once.
       const cut = [...el.querySelectorAll('.caption:not(.open) .text')].map(text => [text, text.scrollHeight > text.clientHeight + 2]);
@@ -708,6 +797,7 @@
       resetZoom();
       near.disconnect();
       visible.disconnect();
+      clearTimeout(snapTimer);
       el.onscrollend = null;
       el.onscroll = null;
       el.querySelectorAll('video').forEach(v => {
@@ -1035,7 +1125,29 @@
       if (name === board) el.setAttribute('aria-current', 'page');
       return el;
     };
-    const list = make('div', { className: 'posts' }, row(RANDOM, '🎲', 'Losowe posty ze wszystkich działów'));
+    const list = make('div', { className: 'posts' });
+    const find = make('input', {
+      className: 'find',
+      type: 'search',
+      placeholder: 'Szukaj działu',
+      autocomplete: 'off',
+      spellcheck: false,
+    });
+    find.setAttribute('enterkeyhint', 'search');
+    find.addEventListener('input', () => {
+      const q = find.value.trim().toLowerCase();
+      for (const el of list.querySelectorAll('.board')) {
+        el.hidden = Boolean(q) && !el.textContent.toLowerCase().includes(q);
+      }
+      for (const heading of list.querySelectorAll('h3')) {
+        let any = false;
+        for (let n = heading.nextElementSibling; n && n.tagName !== 'H3'; n = n.nextElementSibling) {
+          if (n.classList.contains('board') && !n.hidden) any = true;
+        }
+        heading.hidden = Boolean(q) && !any;
+      }
+    });
+    list.append(find, row(RANDOM, '🎲', 'Losowe posty ze wszystkich działów'));
     for (const [group, boards] of Object.entries(GROUPS)) {
       list.append(make('h3', {}, group), ...Object.entries(boards).map(([name, title]) => row(name, `/${name}/`, title)));
     }
