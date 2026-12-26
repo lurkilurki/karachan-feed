@@ -201,6 +201,14 @@ try {
   await js(`click('Zwiń')`);
   await until(`${long}.clientHeight < 90`);
 
+  // Holding a finger on text must not select it, or Android's copy menu stays on the screen while scrolling.
+  await js(`(() => { window.selected = 0; document.addEventListener('selectionchange', () => { if (String(getSelection()) || getSelection().type === 'Range') window.selected++; }); })()`);
+  await send('Input.synthesizeTapGesture', { x: middle.x - 60, y: middle.y, duration: 1200, gestureSourceType: 'touch' });
+  await new Promise(done => setTimeout(done, 300));
+  assert.equal(await js(`window.selected`), 0, 'a long press selects nothing');
+  assert.deepEqual(await js(`[...new Set(all('.text, .meta, button').map(e => getComputedStyle(e).userSelect))]`), ['none']);
+  if (await js(`${long}.clientHeight > 90`)) await js(`click('Zwiń')`);
+
   // Pictures far from the screen are released and come back.
   assert.equal(await js(`all('article')[0].querySelector('.slide img').getAttribute('src')`), null);
   await js(`all('article')[0].scrollIntoView()`);
@@ -420,7 +428,7 @@ try {
   await js(`click('Działy')`);
   await until(`all('.board').length === 36`);
   await shot('10-boards.png');
-  await js(`(() => { const find = root.querySelector('.find'); find.value = 'techno'; find.dispatchEvent(new Event('input')); })()`);
+  await js(`(() => { const find = root.querySelector('.find'); find.focus(); document.execCommand('insertText', false, 'techno'); if (find.value !== 'techno') throw new Error('typing does not work'); find.dispatchEvent(new Event('input')); })()`);
   assert.equal(await js(`all('.board').filter(b => b.offsetHeight).map(b => b.textContent).join()`), '/tech/Technologia', 'search leaves only the matching board');
   assert.equal(await js(`all('h3').filter(h => h.offsetHeight).length`), 1);
   await js(`click('Technologia')`);

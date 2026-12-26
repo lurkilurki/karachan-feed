@@ -220,7 +220,8 @@
   const css = new CSSStyleSheet();
   css.replaceSync(`
     * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
-    :host { color: var(--fg); font: 16px/1.4 sans-serif; }
+    /* Nothing can be selected: Android's copy menu would stay on the screen while the feed scrolls. */
+    :host { color: var(--fg); font: 16px/1.4 sans-serif; -webkit-user-select: none; user-select: none; }
     /* Colours and pictures of the site's own styles: /styles/themes/<name>.css, 2026-12-26. */
     :host(.stars) { --bg: #000; --fg: #ccc; --reply: #ccc; --dim: #99aabb; --solid: #000d; --panel: #000c14; --line: #005e7e; --line-style: dotted;
                     --mark: #03454ea6; --chip: #00151fe6; --green: #88cc44; --ref: #00e7ff; --accent: #005e7e; --on-accent: #fff;
@@ -241,7 +242,7 @@
     .feed { overflow-y: scroll; overflow-anchor: none; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; }
     .feed::-webkit-scrollbar, .media::-webkit-scrollbar, nav::-webkit-scrollbar { display: none; }
     .card { position: relative; height: 100%; overflow: hidden; scroll-snap-align: start; scroll-snap-stop: always; touch-action: pan-x pan-y; }
-    .media { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; overflow: hidden; overflow: clip; user-select: none; }
+    .media { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; overflow: hidden; overflow: clip; }
     .media.many { overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; }
     .slide { position: relative; flex: 0 0 100%; width: 100%; height: 100%; scroll-snap-align: start; }
     .slide > img, .slide > video { display: block; width: 100%; height: 100%; object-fit: contain; background: center / contain no-repeat; }
@@ -308,6 +309,7 @@
     .tools button { min-width: 0; min-height: 36px; padding: 0; color: var(--ref); font-size: 14px; }
     .find { display: block; width: calc(100% - 32px); margin: 12px 16px 4px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line);
             border-radius: 12px; background: var(--chip); color: var(--fg); font: 16px sans-serif; }
+    .find { -webkit-user-select: text; user-select: text; }
     .find::placeholder { color: var(--dim); }
     .message { position: absolute; top: 0; right: 0; bottom: 0; left: 0; padding: 64px 24px 24px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
     .message > :first-child { margin-top: auto; } .message > :last-child { margin-bottom: auto; }
