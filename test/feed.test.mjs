@@ -132,12 +132,13 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 393, height: 850, deviceScaleFactor: 1.5, mobile: true });
   // As in the app, the script runs before the page's own, with the bridges in place. On older WebViews it may be injected more than once.
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!localStorage.freshStart) sessionStorage.karaBoard ??= 's';
+    localStorage.karaMuted = '1';
     window.saved = { data: '' };
     window.KaraSaver = {
       begin: (t, name) => { saved.name = name; return 1; }, append: (t, id, b64) => { saved.data += atob(b64); return true; },
       finish: (t, id, ok) => { saved.ok = ok; return ok; } };
     window.hostCalls = [];
-    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'copy', 'share'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
+    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'share'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
     window.KaraTheme = { getTheme: () => localStorage.testTheme || 'nieznany', setTheme: (...args) => { window.theme = args; } };
     ${testJs}\n${testJs}` });
   await send('Page.navigate', { url: `${origin}/s/` });
@@ -211,6 +212,38 @@ try {
   await new Promise(done => setTimeout(done, 2000));
   assert.equal(await js(`root.querySelector('.feed').scrollTop % innerHeight`), 0, 'the feed rests on a post');
 
+  // Swipes land fast, one post at a time; a slow, short drag goes back; a swipe during the animation still counts.
+  const settled = `!root.querySelector('.feed').style.scrollSnapType && root.querySelector('.feed').scrollTop % innerHeight === 0`;
+  const finger = (type, y, x = 100) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 0 }] });
+  const flick = async (from, to, wait = 10) => {
+    await finger('touchStart', from);
+    for (let i = 1; i <= 6; i++) { await finger('touchMove', from + (to - from) * i / 6); await new Promise(done => setTimeout(done, wait)); }
+    await finger('touchEnd');
+  };
+  await js(`(() => { root.querySelector('.feed').scrollTop = 0; })()`);
+  await new Promise(done => setTimeout(done, 300));
+  await js(`(() => { const f = root.querySelector('.feed'); window.glideMs = 0;
+    f.addEventListener('touchend', () => { const t = performance.now(); const wait = () => { if (f.style.scrollSnapType) requestAnimationFrame(wait); else window.glideMs = performance.now() - t; }; requestAnimationFrame(wait); }, { once: true }); })()`);
+  await flick(600, 400);
+  await until(`${at} === 1 && ${settled} && window.glideMs > 0`);
+  const glideMs = await js(`window.glideMs`);
+  assert.ok(glideMs < 350, `the animation takes ${glideMs} ms`);
+  await flick(400, 600);
+  await until(`${at} === 0 && ${settled}`);
+  await flick(600, 500, 120);
+  await until(settled);
+  assert.equal(await js(at), 0, 'a short slow drag returns to the same post');
+  await flick(600, 400);
+  await flick(600, 400);
+  await until(`${at} === 2 && ${settled}`);
+  await flick(800, 50);
+  await until(settled);
+  assert.equal(await js(at), 3, 'a long swipe moves by one post');
+  await js(`(() => { root.querySelector('.feed').scrollTop = 0; })()`);
+  await flick(400, 600);
+  await until(settled);
+  assert.equal(await js(at), 0, 'the first post stays');
+
   // A quote from another thread opens that thread, from the feed and from inside a thread.
   await js(`all('article')[0].querySelector('.ref').click()`);
   await until(`all('.row').length === 1 && root.querySelector('.target .meta').textContent.endsWith('9')`);
@@ -254,7 +287,7 @@ try {
   assert.deepEqual(Buffer.from(last.data, 'latin1'), tinyPng);
   assert.ok(await js(`hostCalls.some(c => c[0] === 'toast')`), 'Android confirms the save');
 
-  // Copy and share need a real tap, and hand over the text with its line breaks and the thread's address.
+  // Sharing needs a real tap, and hands over the thread's address.
   const tap = async (card, label) => {
     await js(`all('article')[${card}].scrollIntoView()`);
     await new Promise(done => setTimeout(done, 500));
@@ -263,21 +296,13 @@ try {
   };
   const textCard = await js(`all('article').findIndex(a => a.textContent.includes('plain text'))`);
   await js(`(() => { hostCalls.length = 0; const b = [...all('article')[${textCard}].querySelectorAll('.tools button')]; b.forEach(x => x.click()); })()`);
-  assert.equal(await js(`hostCalls.length`), 0, 'a script cannot copy or share');
-  await tap(textCard, 'Kopiuj');
-  await until(`hostCalls.some(c => c[0] === 'copy')`);
-  assert.equal(await js(`hostCalls.find(c => c[0] === 'copy')[1]`), '>>1\nplain text');
+  assert.equal(await js(`hostCalls.length`), 0, 'a script cannot share');
   await tap(textCard, 'Link');
   await until(`hostCalls.some(c => c[0] === 'share')`);
   assert.match(await js(`hostCalls.find(c => c[0] === 'share')[1]`), /\/s\/res\/\d+\.html/);
-  // The sound button mutes every video, and a new page remembers it.
-  const videoCard = await js(`all('article').findIndex(a => a.querySelector('.mute'))`);
-  if (videoCard >= 0) {
-    await tap(videoCard, 'Dźwięk');
-    await until(`localStorage.karaMuted === '1' && all('video').every(v => v.muted)`);
-    await tap(videoCard, 'Dźwięk');
-    await until(`localStorage.karaMuted === '0' && all('video').every(v => !v.muted)`);
-  } else console.log('NO VIDEO CARD');
+  // Sound is always on, even if an earlier version stored it as off, and there is no button for it or for copying.
+  assert.ok(await js(`all('video').length > 0 && all('video').every(v => !v.muted)`));
+  assert.deepEqual(await js(`all('button').filter(b => /Kopiuj|Dźwięk/.test(b.textContent)).length`), 0);
   await js(`all('article')[1].scrollIntoView()`);
 
   await js(`all('article')[1].querySelector('.open').click()`);

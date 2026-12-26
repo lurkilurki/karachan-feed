@@ -6,8 +6,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.media.AudioManager
 import android.net.Uri
 import android.net.http.SslError
@@ -285,7 +283,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Page-driven clipboard, share sheet, and confirmation. Same token rule as MediaSaver. */
+    /** Page-driven share sheet, vibration, and confirmation. Same token rule as MediaSaver. */
     inner class Host {
         private val tokenBytes = saveToken.toByteArray(Charsets.UTF_8)
         private var lastToast = 0L
@@ -316,19 +314,6 @@ class MainActivity : Activity() {
                 if (!isFinishing && !isDestroyed) {
                     Toast.makeText(this@MainActivity, clean, Toast.LENGTH_SHORT).show()
                 }
-            }
-        }
-
-        @JavascriptInterface
-        fun copy(token: String, text: String) {
-            if (!valid(token)) return
-            val clean = text.replace("\u0000", "").trim().take(8_000)
-            if (clean.isEmpty()) return
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                val clipboard = getSystemService(ClipboardManager::class.java) ?: return@runOnUiThread
-                clipboard.setPrimaryClip(ClipData.newPlainText("post", clean))
-                Toast.makeText(this@MainActivity, "Skopiowano", Toast.LENGTH_SHORT).show()
             }
         }
 

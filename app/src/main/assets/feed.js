@@ -19,11 +19,8 @@
   const _host = hostBridge && {
     toast: hostBridge.toast.bind(hostBridge),
     haptic: hostBridge.haptic.bind(hostBridge),
-    copy: hostBridge.copy.bind(hostBridge),
     share: hostBridge.share.bind(hostBridge),
   };
-  let soundOn = true;
-  try { if (localStorage.karaMuted === '1') soundOn = false; } catch { /* storage off */ }
 
   const SAVE_TOKEN = '@SAVE_TOKEN@';
   // Same rule as saving: the token is only real when MainActivity injected this script at document start.
@@ -347,7 +344,6 @@
     const top = layers[layers.length - 1];
     if (document.hidden || top?.classList.contains('shade')) return;
     (top || root).querySelector('.feed')?.querySelectorAll('video[data-visible="1"]:not([data-held="1"])').forEach(v => {
-      v.muted = !soundOn;
       if (!v.getAttribute('src') && v.dataset.src) v.src = v.dataset.src;
       v.play().catch(() => {});
     });
@@ -561,27 +557,11 @@
     try { _host.haptic(SAVE_TOKEN); } catch { /* bridge gone */ }
   }
 
-  function copyText(value) {
-    const clean = String(value || '').replace(/\u0000/g, '').trim().slice(0, 8000);
-    if (!clean) return;
-    if (hostReady) {
-      try { _host.copy(SAVE_TOKEN, clean); buzz(); return; } catch { /* fall through */ }
-    }
-    navigator.clipboard?.writeText(clean).catch(() => {});
-  }
-
   function shareLink(url) {
     if (hostReady) {
       try { _host.share(SAVE_TOKEN, url); buzz(); return; } catch { /* fall through */ }
     }
-    copyText(url);
-  }
-
-  function toggleSound() {
-    soundOn = !soundOn;
-    try { localStorage.karaMuted = soundOn ? '0' : '1'; } catch { /* storage off */ }
-    root.querySelectorAll('video').forEach(v => { v.muted = !soundOn; });
-    root.querySelectorAll('.mute b').forEach(icon => { icon.textContent = soundOn ? '🔊' : '🔇'; });
+    navigator.clipboard?.writeText(url).catch(() => {});
   }
 
   function slide(url, thumb) {
@@ -592,7 +572,6 @@
     el.dataset.src = url;
     if (thumb) el.dataset.thumb = thumb;
     if (isVideo) {
-      el.muted = !soundOn;
       if ('disablePictureInPicture' in el) el.disablePictureInPicture = true;
       el.onclick = () => {
         el.dataset.held = el.paused ? '' : '1'; // paused by hand: playVisible leaves it alone until it is swiped away
@@ -687,11 +666,6 @@
       // Only a real tap saves; the site's own scripts cannot press this button.
       save.addEventListener('click', event => { if (event.isTrusted) saveFile([...post.files.keys()][index()], save); });
       rail.append(save);
-      if ([...post.files.keys()].some(isVideoUrl)) {
-        const mute = make('button', { className: 'mute' }, make('b', {}, soundOn ? '🔊' : '🔇'), 'Dźwięk');
-        mute.addEventListener('click', event => { if (event.isTrusted) toggleSound(); });
-        rail.append(mute);
-      }
       if (post.files.size > 1) {
         const badge = make('div', { className: 'dots' }, `1 / ${post.files.size}`);
         el.append(badge);
@@ -705,20 +679,11 @@
     if (isSameOrigin(threadUrl) && isHttpUrl(threadUrl)) {
       rail.append(make('button', { className: 'open', onclick: () => openThread(post) }, make('b', {}, '💬'), 'Wątek'));
     }
-    const tools = make('div', { className: 'tools' });
-    if (text) {
-      tools.append(button('Kopiuj', event => {
-        if (!event.isTrusted) return;
-        copyText([...el.querySelectorAll('.text')].map(plainText).join('\n'));
-      }));
-    }
     if (isSameOrigin(threadUrl) && isHttpUrl(threadUrl)) {
-      tools.append(button('Link', event => {
-        if (!event.isTrusted) return;
-        shareLink(threadUrl.href);
-      }));
+      el.querySelector('.info').append(make('div', { className: 'tools' }, button('Link', event => {
+        if (event.isTrusted) shareLink(threadUrl.href);
+      })));
     }
-    if (tools.childNodes.length) el.querySelector('.info').append(tools);
     el.append(rail);
     return el;
   }
@@ -743,11 +708,96 @@
         if (target.tagName === 'VIDEO') target.load();
       }
     };
+    // The browser's own snap animation is slow and its speed cannot be set, so vertical swipes are moved from here.
+    const GLIDE_MS = 180;
+    const cardHeight = () => el.firstElementChild?.getBoundingClientRect().height || el.clientHeight;
+    let glideFrame = 0;
+    let glideTo = 0;
+    let swipe = null; // the finger on the screen: { x, y, top, start, own, moves }
+    const stopGlide = () => {
+      cancelAnimationFrame(glideFrame);
+      glideFrame = 0;
+    };
+    const glide = index => {
+      stopGlide();
+      const from = el.scrollTop;
+      const started = performance.now();
+      glideTo = index;
+      el.style.scrollSnapType = 'none';
+      const step = now => {
+        const part = Math.min(1, Math.max(0, now - started) / GLIDE_MS);
+        el.scrollTop = from + (index * cardHeight() - from) * (1 - (1 - part) ** 3);
+        if (part < 1) glideFrame = requestAnimationFrame(step);
+        else {
+          glideFrame = 0;
+          el.style.scrollSnapType = '';
+        }
+      };
+      glideFrame = requestAnimationFrame(step);
+    };
+    // Unfolded text scrolls by itself until it reaches its end.
+    const innerScrolls = (node, dy) => {
+      for (let n = node; n && n !== el; n = n.parentElement) {
+        if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)
+          && (dy < 0 ? n.scrollTop + n.clientHeight < n.scrollHeight - 1 : n.scrollTop > 0)) return true;
+      }
+      return false;
+    };
+    el.addEventListener('touchstart', event => {
+      if (event.touches.length > 1) { // a second finger zooms, so the feed goes straight to a post
+        if (swipe?.own) {
+          el.scrollTop = Math.round(el.scrollTop / cardHeight()) * cardHeight();
+          el.style.scrollSnapType = '';
+        }
+        swipe = null;
+        return;
+      }
+      const { clientX: x, clientY: y } = event.touches[0];
+      swipe = { x, y, top: 0, start: 0, own: false, moves: [] };
+    }, { passive: true });
+    el.addEventListener('touchmove', event => {
+      if (!swipe || event.touches.length !== 1) return;
+      const { clientX: x, clientY: y } = event.touches[0];
+      if (!swipe.own) {
+        const dx = x - swipe.x;
+        const dy = y - swipe.y;
+        if (!dx && !dy) return;
+        if (!event.cancelable || Math.abs(dx) > Math.abs(dy) || innerScrolls(event.target, dy)) {
+          swipe = null; // the browser handles this one
+          return;
+        }
+        // A swipe during the animation counts from the post it was heading to.
+        swipe.start = glideFrame ? glideTo : Math.round(el.scrollTop / cardHeight());
+        stopGlide();
+        Object.assign(swipe, { own: true, y, top: el.scrollTop });
+        el.style.scrollSnapType = 'none';
+      }
+      if (event.cancelable) event.preventDefault();
+      el.scrollTop = swipe.top + swipe.y - y;
+      swipe.moves = [...swipe.moves.filter(move => event.timeStamp - move.time < 100), { time: event.timeStamp, y }];
+    }, { passive: false });
+    const release = event => {
+      const done = swipe;
+      swipe = null;
+      if (!done?.own) return;
+      const [first, last] = [done.moves[0], done.moves.at(-1)];
+      const still = last === first || event.timeStamp - last.time > 100; // the finger stopped before it was lifted
+      const speed = still ? 0 : (first.y - last.y) / Math.max(1, last.time - first.time); // px per ms, up to the next post
+      const at = el.scrollTop / cardHeight();
+      const flick = event.type === 'touchend' && Math.abs(speed) > 0.3;
+      const forward = Math.sign(speed);
+      // A flick back towards where the finger started only undoes the drag.
+      const wanted = !flick ? Math.round(at) : done.start + (forward === Math.sign(done.y - last.y) ? forward : 0);
+      // One swipe moves by one post at most.
+      glide(Math.max(0, done.start - 1, Math.min(wanted, done.start + 1, el.children.length - 1)));
+    };
+    el.addEventListener('touchend', release);
+    el.addEventListener('touchcancel', release);
     // Posts added during a fast swipe can leave the feed resting between two cards; finish the move.
     const settleSnap = () => {
-      if (!el.clientHeight) return;
-      const targetTop = Math.round(el.scrollTop / el.clientHeight) * el.clientHeight;
-      if (Math.abs(el.scrollTop - targetTop) > 2) el.scrollTo({ top: targetTop, behavior: 'smooth' });
+      if (!el.clientHeight || swipe?.own || glideFrame) return;
+      const index = Math.round(el.scrollTop / cardHeight());
+      if (Math.abs(el.scrollTop - index * cardHeight()) > 2) glide(index);
     };
     let snapTimer;
     if ('onscrollend' in el) el.onscrollend = settleSnap;
@@ -798,6 +848,7 @@
       near.disconnect();
       visible.disconnect();
       clearTimeout(snapTimer);
+      stopGlide();
       el.onscrollend = null;
       el.onscroll = null;
       el.querySelectorAll('video').forEach(v => {
