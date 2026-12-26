@@ -25,11 +25,13 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.util.Locale
 import java.util.UUID
 
 private const val START = "https://karachan.org/s/"
-private const val SITE_ORIGIN = "https://karachan.org"
+private val SITE_ORIGINS = setOf("https://karachan.org", "https://www.karachan.org")
 private const val CRASH_WINDOW_MS = 60_000L
 private const val MAX_CRASH_RECREATES = 3
 
@@ -44,14 +46,13 @@ private fun isSite(uri: Uri): Boolean {
     val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
     val host = uri.host?.lowercase(Locale.ROOT) ?: return false
     if (uri.userInfo != null) return false
-    return scheme == "https" && (host == "karachan.org" || host == "www.karachan.org")
+    return (uri.port == -1 || uri.port == 443) && "$scheme://$host" in SITE_ORIGINS
 }
 
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var saver: MediaSaver
     private lateinit var frame: FrameLayout
-    private lateinit var feedTemplate: String
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
 
     private val saveToken = UUID.randomUUID().toString()
@@ -61,9 +62,14 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
-        feedTemplate = assets.open("feed.js").bufferedReader().use { it.readText() }
         // Android keeps this state when it stops the app in the background, but not after the user closes it.
         val returning = (savedInstanceState != null).toString()
+        // Only a script that runs before the page's own can keep the save token from them, so older WebViews cannot save.
+        val atDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        val feedScript = assets.open("feed.js").bufferedReader().use { it.readText() }
+            .replace("@SAVE_TOKEN@", if (atDocumentStart) saveToken else "")
+            .replace("@RETURNING@", returning)
+            .replace("@ORIGINS@", SITE_ORIGINS.joinToString(" "))
         saver = MediaSaver(this, saveToken)
 
         web = WebView(this).apply {
@@ -79,6 +85,7 @@ class MainActivity : Activity() {
             setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             addJavascriptInterface(saver, "KaraSaver")
             addJavascriptInterface(Theme(), "KaraTheme")
+            if (atDocumentStart) WebViewCompat.addDocumentStartJavaScript(this, feedScript, SITE_ORIGINS)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (!request.isForMainFrame || isSite(request.url)) return false
@@ -98,10 +105,10 @@ class MainActivity : Activity() {
                     saver.cancelActive()
                 }
 
-                // Runs before the site's images load; feed.js itself waits for the HTML and starts only once.
-                override fun onPageCommitVisible(view: WebView, url: String) = startFeed(view, url, returning)
+                // For older WebViews. Runs before the site's images load; feed.js itself waits for the HTML and starts only once.
+                override fun onPageCommitVisible(view: WebView, url: String) = startFeed(view, url)
 
-                override fun onPageFinished(view: WebView, url: String) = startFeed(view, url, returning)
+                override fun onPageFinished(view: WebView, url: String) = startFeed(view, url)
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (!request.isForMainFrame || isFinishing || isDestroyed) return
@@ -127,15 +134,8 @@ class MainActivity : Activity() {
                     return true
                 }
 
-                private fun startFeed(view: WebView, url: String, returningFlag: String) {
-                    val uri = Uri.parse(url)
-                    if (!isSite(uri)) return
-                    val script = feedTemplate
-                        .replace("@SAVE_TOKEN@", saveToken)
-                        .replace("@RETURNING@", returningFlag)
-                        .replace("@ORIGIN@", SITE_ORIGIN)
-                        .replace("@THEME@", theme())
-                    view.evaluateJavascript(script, null)
+                private fun startFeed(view: WebView, url: String) {
+                    if (!atDocumentStart && isSite(Uri.parse(url))) view.evaluateJavascript(feedScript, null)
                 }
             }
         }
@@ -196,14 +196,13 @@ class MainActivity : Activity() {
     private fun shouldThrottleRendererRecreate(didCrash: Boolean): Boolean {
         val now = System.currentTimeMillis()
         val key = if (didCrash) "renderer_crashes" else "renderer_kills"
-        val limit = if (didCrash) MAX_CRASH_RECREATES else MAX_CRASH_RECREATES + 1
         val recent = prefs.getString(key, "")
             .orEmpty()
             .split(',')
             .mapNotNull { it.toLongOrNull() }
             .filter { now - it in 0..CRASH_WINDOW_MS } + now
-        prefs.edit().putString(key, recent.takeLast(limit + 1).joinToString(",")).apply()
-        return recent.size >= limit
+        prefs.edit().putString(key, recent.takeLast(MAX_CRASH_RECREATES + 1).joinToString(",")).apply()
+        return recent.size > MAX_CRASH_RECREATES // recent includes this one
     }
 
     private fun showRendererCrashDialog() {
@@ -246,6 +245,9 @@ class MainActivity : Activity() {
     }
 
     inner class Theme {
+        @JavascriptInterface
+        fun getTheme() = theme()
+
         @JavascriptInterface
         fun setTheme(name: String) {
             if (name !in THEMES) return

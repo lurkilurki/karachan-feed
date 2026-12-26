@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * constant-time token validation, and synchronized lifecycle cleanup.
  */
 class MediaSaver(context: Context, initialToken: String) {
-    private class Item(val uri: Uri, val out: OutputStream) {
+    private class Item(val uri: Uri, val out: OutputStream, val kind: String) {
         var bytesWritten: Long = 0L
         val header = ByteArray(12)
         var headerLen: Int = 0
@@ -88,15 +88,17 @@ class MediaSaver(context: Context, initialToken: String) {
             "webp" -> ascii(0, "RIFF") && ascii(8, "WEBP")
             "bmp" -> ascii(0, "BM")
             "avif" -> ascii(4, "ftyp") && (ascii(8, "avif") || ascii(8, "avis") || ascii(8, "mif1") || ascii(8, "msf1"))
-            "mp4", "m4v", "mov" -> ascii(4, "ftyp") || ascii(4, "moov") || ascii(4, "mdat") || ascii(4, "wide") || ascii(4, "free") || ascii(4, "skip")
+            "mp4", "m4v", "mov" -> (ascii(4, "ftyp") && !matchesMagic("avif", h, len)) || ascii(4, "moov") || ascii(4, "mdat") || ascii(4, "wide") || ascii(4, "free") || ascii(4, "skip")
             "webm" -> len >= 4 && (h[0].toInt() and 0xFF) == 0x1A && (h[1].toInt() and 0xFF) == 0x45 && (h[2].toInt() and 0xFF) == 0xDF && (h[3].toInt() and 0xFF) == 0xA3
             "ogv" -> ascii(0, "OggS")
             else -> false
         }
     }
 
-    /** Any supported type will do: a PNG that someone named .jpg still shows in the feed, so it must also save. */
-    private fun isMedia(h: ByteArray, len: Int) = MIME_ALLOWLIST.keys.any { matchesMagic(it, h, len) }
+    /** Any type of the same kind will do: a PNG that someone named .jpg still shows in the feed, so it must also save. */
+    private fun isMedia(item: Item) = MIME_ALLOWLIST.any { (ext, type) ->
+        type.startsWith("${item.kind}/") && matchesMagic(ext, item.header, item.headerLen)
+    }
 
     @JavascriptInterface
     fun begin(token: String, name: String): Int {
@@ -123,7 +125,7 @@ class MediaSaver(context: Context, initialToken: String) {
             uri = resolver.insert(collection, values) ?: return -1
             out = resolver.openOutputStream(uri) ?: throw IOException("no stream")
             val id = lastId.incrementAndGet()
-            val item = Item(uri, out)
+            val item = Item(uri, out, type.substringBefore('/'))
             val rejected = synchronized(lock) {
                 if (abandoned || items.size >= MAX_CONCURRENT) true
                 else {
@@ -165,7 +167,7 @@ class MediaSaver(context: Context, initialToken: String) {
                 item.headerLen += copy
                 if (item.headerLen >= item.header.size) {
                     item.headerChecked = true
-                    if (!isMedia(item.header, item.headerLen)) return@synchronized false
+                    if (!isMedia(item)) return@synchronized false
                 }
             }
             try {
@@ -194,7 +196,7 @@ class MediaSaver(context: Context, initialToken: String) {
                 if (item.rejected || item.bytesWritten <= 0L) valid = false
                 if (valid && !item.headerChecked) {
                     item.headerChecked = true
-                    if (!isMedia(item.header, item.headerLen)) valid = false
+                    if (!isMedia(item)) valid = false
                 }
                 try {
                     item.out.flush()

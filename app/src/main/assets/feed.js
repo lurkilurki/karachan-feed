@@ -1,6 +1,8 @@
 // Injected into karachan.org board pages: replaces the page with a full-screen vertical feed.
 (() => {
-  // Snapshot built-ins and bridges immediately before using them.
+  // Top frame only: a page can tamper with a frame of its own before this runs there.
+  if (window.top !== window) return;
+  // Snapshot built-ins and bridges before the page's scripts can replace them (MainActivity.kt runs this at document start).
   const _fetch = window.fetch.bind(window);
   const _URL = window.URL;
   const _decode = decodeURIComponent;
@@ -8,13 +10,16 @@
   const _fromCharCode = String.fromCharCode;
   const _DOMParser = window.DOMParser;
   const _AbortController = window.AbortController;
-  const _saver = window.KaraSaver;
+  const bridge = window.KaraSaver;
+  const _saver = bridge && {
+    begin: bridge.begin.bind(bridge), append: bridge.append.bind(bridge), finish: bridge.finish.bind(bridge),
+  };
   const _theme = window.KaraTheme;
 
   const SAVE_TOKEN = '@SAVE_TOKEN@';
-  const EXPECTED_ORIGIN = '@ORIGIN@';
-  // Enforce exact expected origin when injected by MainActivity.kt (unreplaced in local tests).
-  if (EXPECTED_ORIGIN !== '@' + 'ORIGIN' + '@' && location.origin !== EXPECTED_ORIGIN) return;
+  const EXPECTED_ORIGINS = '@ORIGINS@';
+  // Enforce the expected origins when injected by MainActivity.kt (unreplaced in local tests).
+  if (EXPECTED_ORIGINS !== '@' + 'ORIGINS' + '@' && !EXPECTED_ORIGINS.split(' ').includes(location.origin)) return;
 
   // Checked against saved /s/ pages from 2026-12-26; adjust here if the site changes its markup.
   const POST = '.post';
@@ -293,9 +298,19 @@
     .primary { background: var(--accent); color: var(--on-accent); border-radius: 12px; }
   `);
   root.adoptedStyleSheets = [css];
-  let theme = Object.hasOwn(THEMES, '@THEME@') ? '@THEME@' : 'stars'; // MainActivity.kt fills this in
+  const savedTheme = _theme?.getTheme(); // MainActivity.kt remembers it
+  let theme = Object.hasOwn(THEMES, savedTheme) ? savedTheme : 'stars';
   host.className = theme;
-  document.documentElement.append(host);
+  const mount = () => document.documentElement?.append(host);
+  // At document start the page may not have its <html> yet.
+  if (document.documentElement) mount();
+  else {
+    new MutationObserver((_, observer) => {
+      if (!document.documentElement) return;
+      observer.disconnect();
+      mount();
+    }).observe(document, { childList: true });
+  }
 
   const message = (text, ...buttons) =>
     make('div', { className: 'message' }, make('div', { className: 'text' }, text), ...buttons);
@@ -459,7 +474,6 @@
     const label = (icon, text) => {
       if (el.isConnected) replace(el, make('b', {}, icon), text);
     };
-    const saver = _saver || window.KaraSaver;
     el.disabled = true;
     label('⏳', '0%');
     let id = -1;
@@ -471,7 +485,7 @@
     };
     try {
       const targetUrl = safeUrl(url);
-      if (!saver || !isHttpUrl(targetUrl) || !isSameOrigin(targetUrl)) throw new Error('niedozwolony URL');
+      if (!_saver || !isHttpUrl(targetUrl) || !isSameOrigin(targetUrl)) throw new Error('niedozwolony URL');
       alive();
       const response = await _fetch(targetUrl.href, { signal: stop.signal });
       const contentType = (response.headers.get('content-type') || '').trim();
@@ -481,7 +495,7 @@
       }
       const total = Number(response.headers.get('content-length')) || 0;
       const filename = safeDecode(targetUrl.pathname).split('/').pop() || '';
-      id = saver.begin(SAVE_TOKEN, filename);
+      id = _saver.begin(SAVE_TOKEN, filename);
       if (id < 0) throw new Error('nie można utworzyć pliku');
       const reader = response.body.getReader();
       let done = 0;
@@ -489,7 +503,7 @@
       for (let part = await reader.read(); !part.done; part = await reader.read()) {
         for (let i = 0; i < part.value.length; i += 65536) {
           const bytes = part.value.subarray(i, i + 65536);
-          if (!saver.append(SAVE_TOKEN, id, encodeBase64Chunk(bytes))) throw new Error('błąd zapisu');
+          if (!_saver.append(SAVE_TOKEN, id, encodeBase64Chunk(bytes))) throw new Error('błąd zapisu');
           alive();
           if (performance.now() - sliceStart > 16) {
             await new Promise(r => setTimeout(r, 0));
@@ -502,11 +516,11 @@
       }
       const opened = id;
       id = -1;
-      if (!saver.finish(SAVE_TOKEN, opened, true)) throw new Error('błąd zapisu');
+      if (!_saver.finish(SAVE_TOKEN, opened, true)) throw new Error('błąd zapisu');
       label('✅', 'Zapisano');
     } catch {
       stop.abort(); // the rest of the file is not needed
-      if (id >= 0) saver?.finish(SAVE_TOKEN, id, false);
+      if (id >= 0) _saver.finish(SAVE_TOKEN, id, false);
       label('⚠️', 'Nie zapisano');
     } finally {
       clearTimeout(stalled);
@@ -1001,7 +1015,7 @@
     openSheet('Motyw', make('div', { className: 'posts' }, ...Object.entries(THEMES).map(([name, title]) => {
       const el = button('', () => {
         theme = host.className = name;
-        (_theme || window.KaraTheme)?.setTheme(name);
+        _theme?.setTheme(name);
         goBack();
       }, 'board');
       const swatch = make('span', { className: 'swatch' });

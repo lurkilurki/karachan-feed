@@ -9,9 +9,8 @@ import { join } from 'node:path';
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const shots = process.argv[2];
 const feedJs = readFileSync(new URL('../app/src/main/assets/feed.js', import.meta.url), 'utf8');
-// Android writes the remembered theme and whether it is coming back into the script; here the page's storage stands in for it.
-const testJs = feedJs.replaceAll(`'@THEME@'`, `(localStorage.testTheme || 'nieznany')`)
-  .replace(`'@RETURNING@'`, `(localStorage.testReturning || 'false')`);
+// Android writes whether it is coming back into the script; here the page's storage stands in for it.
+const testJs = feedJs.replace(`'@RETURNING@'`, `(localStorage.testReturning || 'false')`);
 // Minimal valid 1x1 PNG so magic-byte and MIME checks see a real raster image.
 const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const file = name => `<div class="file"><a href="/s/src/${name}">${name}</a><a class="fileThumb" href="/s/src/${name}"><img src="/s/src/thumb/${name}.png"></a></div>`;
@@ -111,7 +110,7 @@ try {
   });
   const js = async expression => {
     const { result, exceptionDetails } = await send('Runtime.evaluate',
-      { expression: `(() => { const root = document.documentElement.lastElementChild.shadowRoot; const all = q => [...root.querySelectorAll(q)];
+      { expression: `(() => { const root = [...document.documentElement.children].find(el => el.shadowRoot).shadowRoot; const all = q => [...root.querySelectorAll(q)];
         const click = label => all('button').findLast(b => (b.ariaLabel || b.textContent).includes(label)).click(); return ${expression}; })()`, returnByValue: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
     return result.value;
@@ -130,9 +129,14 @@ try {
   };
   await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 393, height: 850, deviceScaleFactor: 1.5, mobile: true });
-  // As in the app, the script may be injected more than once.
+  // As in the app, the script runs before the page's own, with the bridges in place. On older WebViews it may be injected more than once.
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!localStorage.freshStart) sessionStorage.karaBoard ??= 's';
-    addEventListener('DOMContentLoaded', () => { ${testJs}\n${testJs} })` });
+    window.saved = { data: '' };
+    window.KaraSaver = {
+      begin: (t, name) => { saved.name = name; return 1; }, append: (t, id, b64) => { saved.data += atob(b64); return true; },
+      finish: (t, id, ok) => { saved.ok = ok; return ok; } };
+    window.KaraTheme = { getTheme: () => localStorage.testTheme || 'nieznany', setTheme: (...args) => { window.theme = args; } };
+    ${testJs}\n${testJs}` });
   await send('Page.navigate', { url: `${origin}/s/` });
 
   await until(`root.textContent.includes('2. Druga')`);
@@ -229,9 +233,9 @@ try {
   assert.equal(await js(`all('article')[0].querySelector('.slide > *').style.transform`), '');
 
   // Saving hands over the exact bytes of the file on screen.
-  await js(`(() => { window.saved = { data: '' }; window.KaraSaver = {
-    begin: (t, name) => { saved.name = name; return 1; }, append: (t, id, b64) => { saved.data += atob(b64); return true; },
-    finish: (t, id, ok) => { saved.ok = ok; return ok; } }; })()`);
+  // The page swaps the bridge and its methods for its own, to steal the save token.
+  await js(`(() => { const steal = () => { window.stolen = true; return 1; };
+    const fake = { begin: steal, append: steal, finish: steal }; Object.assign(KaraSaver, fake); window.KaraSaver = fake; })()`);
   await js(`click('Zapisz')`);
   await new Promise(done => setTimeout(done, 300));
   assert.equal(await js(`saved.name ?? null`), null, 'a script cannot press the save button');
@@ -242,6 +246,7 @@ try {
   await until(`saved.ok !== undefined && root.textContent.includes('Zapisano')`);
   const last = await js(`saved`);
   assert.equal(last.ok, true);
+  assert.equal(await js(`window.stolen ?? false`), false, 'the page cannot get between the feed and the bridge');
   assert.ok(['b.png', 'new.png'].includes(last.name));
   assert.deepEqual(Buffer.from(last.data, 'latin1'), tinyPng);
   await js(`all('article')[1].scrollIntoView()`);
@@ -368,7 +373,6 @@ try {
   assert.ok(await js(`root.textContent.includes('tech 0 0 start')`));
 
   // Themes: the choice is handed to Android and changes the colours at once.
-  await js(`window.KaraTheme = { setTheme: (...args) => { window.theme = args; } }`);
   const pick = async (title, name, background) => {
     await js(`click('Motyw')`);
     await until(`all('.swatch').length === 3`);
