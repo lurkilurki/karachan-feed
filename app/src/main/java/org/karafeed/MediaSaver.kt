@@ -1,0 +1,261 @@
+package org.karafeed
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
+import android.util.Base64
+import android.webkit.JavascriptInterface
+import java.io.IOException
+import java.io.OutputStream
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Writes files downloaded by feed.js to the gallery under KaraFeed albums.
+ * Hardened against same-origin script abuse: strict extension/MIME allowlist (no SVG),
+ * magic-byte sniffing, filename sanitization, per-file size cap, concurrency cap,
+ * constant-time token validation, and synchronized lifecycle cleanup.
+ */
+class MediaSaver(context: Context, initialToken: String) {
+    private class Item(val uri: Uri, val out: OutputStream) {
+        var bytesWritten: Long = 0L
+        val header = ByteArray(12)
+        var headerLen: Int = 0
+        var headerChecked: Boolean = false
+        var closed: Boolean = false
+        var rejected: Boolean = false // once refused, nothing more is written and the file is deleted
+    }
+
+    private companion object {
+        const val MAX_FILE_BYTES = 150L * 1024L * 1024L
+        const val MAX_CONCURRENT = 10
+        const val MAX_BASE64_CHUNK_LEN = 262_144
+        const val MAX_BASE_NAME_LEN = 80
+
+        val MIME_ALLOWLIST = mapOf(
+            "jpg" to "image/jpeg",
+            "jpeg" to "image/jpeg",
+            "png" to "image/png",
+            "gif" to "image/gif",
+            "webp" to "image/webp",
+            "avif" to "image/avif",
+            "bmp" to "image/bmp",
+            "webm" to "video/webm",
+            "mp4" to "video/mp4",
+            "m4v" to "video/mp4",
+            "mov" to "video/quicktime",
+            "ogv" to "video/ogg",
+        )
+    }
+
+    private val resolver = context.applicationContext.contentResolver
+    private val lock = Any()
+    private val items = HashMap<Int, Item>()
+    private val lastId = AtomicInteger(0)
+    private var abandoned = false
+
+    private val activeTokenBytes = initialToken.toByteArray(StandardCharsets.UTF_8)
+
+    private fun validToken(token: String?): Boolean {
+        if (token.isNullOrEmpty()) return false
+        return MessageDigest.isEqual(activeTokenBytes, token.toByteArray(StandardCharsets.UTF_8))
+    }
+
+    private fun sanitizeFileName(raw: String): Pair<String, String>? {
+        val base = raw.trim().replace(Regex("[^\\w.-]"), "_")
+        if (base.isEmpty() || base.startsWith(".") || base.contains("..")) return null
+        val dot = base.lastIndexOf('.')
+        if (dot <= 0 || dot == base.length - 1) return null
+        val ext = base.substring(dot + 1).lowercase(Locale.ROOT)
+        if (!MIME_ALLOWLIST.containsKey(ext)) return null
+        val stem = base.substring(0, dot).trim('.', '-', '_').take(MAX_BASE_NAME_LEN).ifEmpty { "media" }
+        return "$stem.$ext" to ext
+    }
+
+    private fun matchesMagic(ext: String, h: ByteArray, len: Int): Boolean {
+        fun ascii(offset: Int, s: String): Boolean {
+            if (len < offset + s.length) return false
+            for (i in s.indices) if (h[offset + i] != s[i].code.toByte()) return false
+            return true
+        }
+        return when (ext) {
+            "jpg", "jpeg" -> len >= 3 && (h[0].toInt() and 0xFF) == 0xFF && (h[1].toInt() and 0xFF) == 0xD8 && (h[2].toInt() and 0xFF) == 0xFF
+            "png" -> len >= 8 && (h[0].toInt() and 0xFF) == 0x89 && ascii(1, "PNG") && h[4] == 0x0D.toByte() && h[5] == 0x0A.toByte() && h[6] == 0x1A.toByte() && h[7] == 0x0A.toByte()
+            "gif" -> ascii(0, "GIF87a") || ascii(0, "GIF89a")
+            "webp" -> ascii(0, "RIFF") && ascii(8, "WEBP")
+            "bmp" -> ascii(0, "BM")
+            "avif" -> ascii(4, "ftyp") && (ascii(8, "avif") || ascii(8, "avis") || ascii(8, "mif1") || ascii(8, "msf1"))
+            "mp4", "m4v", "mov" -> ascii(4, "ftyp") || ascii(4, "moov") || ascii(4, "mdat") || ascii(4, "wide") || ascii(4, "free") || ascii(4, "skip")
+            "webm" -> len >= 4 && (h[0].toInt() and 0xFF) == 0x1A && (h[1].toInt() and 0xFF) == 0x45 && (h[2].toInt() and 0xFF) == 0xDF && (h[3].toInt() and 0xFF) == 0xA3
+            "ogv" -> ascii(0, "OggS")
+            else -> false
+        }
+    }
+
+    /** Any supported type will do: a PNG that someone named .jpg still shows in the feed, so it must also save. */
+    private fun isMedia(h: ByteArray, len: Int) = MIME_ALLOWLIST.keys.any { matchesMagic(it, h, len) }
+
+    @JavascriptInterface
+    fun begin(token: String, name: String): Int {
+        if (!validToken(token)) return -1
+        val (safeName, ext) = sanitizeFileName(name) ?: return -1
+        val type = MIME_ALLOWLIST[ext] ?: return -1
+        synchronized(lock) {
+            if (abandoned || items.size >= MAX_CONCURRENT) return -1
+        }
+        val (collection, folder) = when {
+            type.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/KaraFeed"
+            type.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/KaraFeed"
+            else -> return -1
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+            put(MediaStore.MediaColumns.MIME_TYPE, type)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        var uri: Uri? = null
+        var out: OutputStream? = null
+        return try {
+            uri = resolver.insert(collection, values) ?: return -1
+            out = resolver.openOutputStream(uri) ?: throw IOException("no stream")
+            val id = lastId.incrementAndGet()
+            val item = Item(uri, out)
+            val rejected = synchronized(lock) {
+                if (abandoned || items.size >= MAX_CONCURRENT) true
+                else {
+                    items[id] = item
+                    false
+                }
+            }
+            if (rejected) {
+                closeQuietly(out)
+                delete(uri)
+                -1
+            } else {
+                id
+            }
+        } catch (_: Exception) {
+            out?.let(::closeQuietly)
+            uri?.let(::delete)
+            -1
+        }
+    }
+
+    @JavascriptInterface
+    fun append(token: String, id: Int, base64: String): Boolean {
+        if (!validToken(token) || base64.length > MAX_BASE64_CHUNK_LEN) return false
+        val item = synchronized(lock) { items[id] } ?: return false
+        val bytes = try {
+            Base64.decode(base64, Base64.DEFAULT)
+        } catch (_: Exception) {
+            return false
+        }
+        if (bytes.isEmpty()) return true
+        return synchronized(item) {
+            if (item.closed || item.rejected) return@synchronized false
+            item.rejected = true // until this chunk is safely written
+            if (item.bytesWritten + bytes.size > MAX_FILE_BYTES) return@synchronized false
+            if (!item.headerChecked) {
+                val copy = minOf(item.header.size - item.headerLen, bytes.size)
+                System.arraycopy(bytes, 0, item.header, item.headerLen, copy)
+                item.headerLen += copy
+                if (item.headerLen >= item.header.size) {
+                    item.headerChecked = true
+                    if (!isMedia(item.header, item.headerLen)) return@synchronized false
+                }
+            }
+            try {
+                item.out.write(bytes)
+                item.bytesWritten += bytes.size
+                item.rejected = false
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun finish(token: String, id: Int, complete: Boolean): Boolean {
+        if (!validToken(token)) return false
+        val item = synchronized(lock) { items.remove(id) } ?: return false
+        return finishItem(item, complete)
+    }
+
+    private fun finishItem(item: Item, complete: Boolean): Boolean {
+        var valid = complete
+        synchronized(item) {
+            if (!item.closed) {
+                item.closed = true
+                if (item.rejected || item.bytesWritten <= 0L) valid = false
+                if (valid && !item.headerChecked) {
+                    item.headerChecked = true
+                    if (!isMedia(item.header, item.headerLen)) valid = false
+                }
+                try {
+                    item.out.flush()
+                } catch (_: Exception) {
+                    valid = false
+                }
+                try {
+                    item.out.close()
+                } catch (_: Exception) {
+                    valid = false
+                }
+            } else {
+                valid = false
+            }
+        }
+        val published = valid && try {
+            resolver.update(
+                item.uri,
+                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                null,
+                null,
+            ) > 0
+        } catch (_: Exception) {
+            false
+        }
+        if (!published) delete(item.uri)
+        return published
+    }
+
+    /** Cancels in-flight downloads when navigating away without permanently disabling future saves. */
+    fun cancelActive() {
+        val pending = synchronized(lock) {
+            val snapshot = items.values.toList()
+            items.clear()
+            snapshot
+        }
+        pending.forEach { finishItem(it, false) }
+    }
+
+    /** Permanently stops new downloads and removes unfinished files on Activity destruction. */
+    fun abandon() {
+        val pending = synchronized(lock) {
+            abandoned = true
+            val snapshot = items.values.toList()
+            items.clear()
+            snapshot
+        }
+        pending.forEach { finishItem(it, false) }
+    }
+
+    private fun closeQuietly(out: OutputStream) {
+        try {
+            out.close()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun delete(uri: Uri) {
+        try {
+            resolver.delete(uri, null, null)
+        } catch (_: Exception) {
+        }
+    }
+}
