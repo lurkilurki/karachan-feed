@@ -44,13 +44,6 @@ private val SITE_ORIGINS = setOf("https://karachan.org", "https://www.karachan.o
 private const val CRASH_WINDOW_MS = 60_000L
 private const val MAX_CRASH_RECREATES = 3
 
-/** Page colour of each theme in feed.js, for the status and navigation bars. All are dark, so the bar icons stay white. */
-private val THEMES = mapOf(
-    "stars" to Color.BLACK,
-    "drive" to 0xFF130C33.toInt(),
-    "dark_roach" to 0xFF000112.toInt(),
-)
-
 private fun isSite(uri: Uri): Boolean {
     val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
     val host = uri.host?.lowercase(Locale.ROOT) ?: return false
@@ -105,7 +98,6 @@ class MainActivity : Activity() {
             isLongClickable = true
             setOnLongClickListener { true }
             addJavascriptInterface(saver, "KaraSaver")
-            addJavascriptInterface(Theme(), "KaraTheme")
             addJavascriptInterface(Host(), "KaraHost")
             if (atDocumentStart) WebViewCompat.addDocumentStartJavaScript(this, feedScript, SITE_ORIGINS)
             webViewClient = object : WebViewClient() {
@@ -187,7 +179,7 @@ class MainActivity : Activity() {
             }
         }
         setContentView(frame)
-        applyTheme()
+        colorBars()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backCallback = OnBackInvokedCallback { handleBack() }.also {
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -260,12 +252,10 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun theme() = prefs.getString("theme", null)?.takeIf { it in THEMES } ?: "stars"
-
     /** Colours the areas around the page: behind the status and navigation bars, and while a page loads. */
     @Suppress("DEPRECATION") // the replacements do not exist on every supported version
-    private fun applyTheme() {
-        val color = THEMES.getValue(theme())
+    private fun colorBars() {
+        val color = Color.BLACK // same as --bg in feed.js
         frame.setBackgroundColor(color)
         web.setBackgroundColor(color)
         window.decorView.setBackgroundColor(color)
@@ -290,20 +280,6 @@ class MainActivity : Activity() {
         when {
             web.canGoBack() -> web.goBack()
             else -> moveTaskToBack(true)
-        }
-    }
-
-    inner class Theme {
-        @JavascriptInterface
-        fun getTheme() = theme()
-
-        @JavascriptInterface
-        fun setTheme(name: String) {
-            if (name !in THEMES) return
-            prefs.edit().putString("theme", name).apply()
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) applyTheme()
-            }
         }
     }
 

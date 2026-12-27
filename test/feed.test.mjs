@@ -145,7 +145,6 @@ try {
       finish: (t, id, ok) => { saved.ok = ok; if (ok) gallery.push(saved.name); return ok; } };
     window.hostCalls = [];
     window.KaraHost = Object.fromEntries(['toast', 'haptic', 'copy', 'share', 'openLinkSettings'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
-    window.KaraTheme = { getTheme: () => localStorage.testTheme || 'nieznany', setTheme: (...args) => { window.theme = args; } };
     ${testJs}\n${testJs}` });
   await send('Page.navigate', { url: `${origin}/s/` });
 
@@ -485,34 +484,9 @@ try {
   await pause(500);
   assert.ok(await js(`root.textContent.includes('tech 0 0 start')`));
 
-  // Themes: the choice is handed to Android and changes the colours at once.
-  const pick = async (title, name, background) => {
-    await js(`click('Motyw')`);
-    await until(`all('.swatch').length === 3`);
-    if (name === 'dark_roach') await shot('16-themes.png');
-    await js(`click('${title}')`);
-    await until(`all('.layer').length === 0`);
-    assert.deepEqual(await js(`[...theme, getComputedStyle(root.querySelector('.feed')).backgroundColor]`), [name, background]);
-  };
-  await pick('Dark Roach', 'dark_roach', 'rgb(0, 1, 18)');
-  assert.ok(await js(`getComputedStyle(root.querySelector('.feed')).backgroundImage.includes('/img/themes/dark_roach_1')`));
-  await shot('14-dark-roach-text.png');
-  await js(`click('/tech/')`);
-  await until(`all('.board').length === 36`);
-  await shot('14-dark-roach-boards.png');
-  await js(`history.back()`);
-  await until(`all('.layer').length === 0`);
-  await pick('Drive', 'drive', 'rgb(19, 12, 51)');
-  await shot('15-drive-text.png');
-  await js(`click('/s/')`);
-  await until(`all('article img')[0]?.naturalWidth > 0`);
-  await shot('15-drive-feed.png');
-  await js(`all('article')[0].querySelector('.open').click()`);
-  await until(`all('.row').length === 3`);
-  await shot('15-drive-thread.png');
-  await js(`history.back()`);
-  await until(`all('.layer').length === 0`);
-  await pick('Stars', 'stars', 'rgb(0, 0, 0)');
+  // Stars is the only look, and there is no button to change it.
+  assert.ok(!(await js(`all('button').some(b => b.ariaLabel === 'Motyw')`)));
+  assert.equal(await js(`getComputedStyle(root.querySelector('.feed')).backgroundColor`), 'rgb(0, 0, 0)');
   assert.ok(await js(`getComputedStyle(root.querySelector('.feed')).backgroundImage.includes('${origin}/img/themes/stars_1')`));
   await js(`click('/s/')`);
   await until(`all('article img')[0]?.naturalWidth > 0`);
@@ -684,7 +658,7 @@ try {
   pages['/s/'] = origS;
 
   // 8. Findings of the review of 2.1.
-  await js(`(() => { localStorage.testTheme = 'drive'; localStorage.removeItem('karaFeedPlace3'); window.oldPage = true; root.querySelector('.feed').remove(); })()`);
+  await js(`(() => { localStorage.removeItem('karaFeedPlace3'); window.oldPage = true; root.querySelector('.feed').remove(); })()`);
   const lines = count => Array.from({ length: count }, (_, i) => `wers ${i}`).join('<br>');
   pages['/s/'] = `<div class="thread">${post(99, 99, text(lines(15)))}${post(98, 98, file('film.webm'))}${
     post(97, 97, text('<s>tajne <a href="https://x.example/">link</a> &gt;&gt;50</s> <a href="/s/res/9.html">adres wątku</a>'))}${
@@ -694,7 +668,6 @@ try {
   await until(`!window.oldPage && all('article').length > 0`);
   await js(`click('Odśwież')`);
   await until(`all('article').length === 5 && root.textContent.includes('wers 14')`);
-  assert.equal(await js(`getComputedStyle(root.querySelector('.feed')).backgroundColor`), 'rgb(19, 12, 51)', 'the remembered theme is used from the start');
   await pause(500);
   // Unfolded text that fits on the screen must not swallow swipes.
   await js(`all('article')[0].querySelector('.more').click()`);

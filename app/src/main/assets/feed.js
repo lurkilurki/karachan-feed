@@ -15,7 +15,6 @@
     begin: bridge.begin.bind(bridge), append: bridge.append.bind(bridge), finish: bridge.finish.bind(bridge),
     exists: bridge.exists.bind(bridge),
   };
-  const _theme = window.KaraTheme;
   const hostBridge = window.KaraHost;
   const _host = hostBridge && {
     toast: hostBridge.toast.bind(hostBridge),
@@ -54,8 +53,6 @@
     'Pornografia': { g: 'Gay Bar', s: 'Piękne kobiety' },
   };
   const BOARDS = Object.values(GROUPS).flatMap(Object.keys);
-  // The same names are in MainActivity.kt, which remembers the choice.
-  const THEMES = { stars: 'Stars', drive: 'Drive', dark_roach: 'Dark Roach' };
   const RANDOM = 'losowe'; // not a board: random thread-starting posts from every board
   const canSave = Boolean(_saver && hostReady);
   let hideSeen = false;
@@ -242,19 +239,11 @@
     * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
     /* Nothing can be selected: Android's copy menu would stay on the screen while the feed scrolls. */
     :host { color: var(--fg); font: 16px/1.4 sans-serif; -webkit-user-select: none; user-select: none; }
-    /* Colours and pictures of the site's own styles: /styles/themes/<name>.css, 2026-12-26. */
-    :host(.stars) { --bg: #000; --fg: #ccc; --reply: #ccc; --dim: #99aabb; --solid: #000d; --panel: #000c14; --line: #005e7e; --line-style: dotted;
+    /* Colours and picture of the site's own Stars style, /styles/themes/, 2026-12-26. */
+    :host { --bg: #000; --fg: #ccc; --reply: #ccc; --dim: #99aabb; --solid: #000d; --panel: #000c14; --line: #005e7e; --line-style: dotted;
                     --mark: #03454ea6; --chip: #00151fe6; --green: #88cc44; --ref: #00e7ff; --accent: #005e7e; --on-accent: #fff;
                     --spoiler-bg: #005e7e; --spoiler-open-bg: #00151f; --card: #0000008c; --card-line: #005e7e;
                     --art: url(/img/themes/stars_1_79f357b3f7.png) 0 0; }
-    :host(.dark_roach) { --bg: #000112; --fg: #ccc; --reply: #ccc; --dim: #999; --solid: #000112e6; --panel: #071135; --line: #335599;
-                         --mark: #0c2458; --chip: #101c42e6; --green: #789922; --ref: #99b8ff; --accent: #335599; --on-accent: #fff;
-                         --spoiler-bg: #556688; --spoiler-open-bg: #0c2458; --card: #2d73ff3d; --card-line: #22345c;
-                         --art: url(/img/themes/dark_roach_2_e74f6aec5c.png) right bottom / 50% auto no-repeat, url(/img/themes/dark_roach_1_cd7613bea7.png) left top repeat-x; }
-    :host(.drive) { --bg: #130c33; --fg: #f571ff; --reply: #dcd0ea; --dim: #ff69b4; --solid: #130c33e6; --panel: #1b1147; --line: #aa4678;
-                    --mark: #201070; --chip: #240c58e6; --green: #00ddff; --ref: #64abba; --accent: #ff69b4; --on-accent: #130c33;
-                    --spoiler-bg: #aa4678; --spoiler-open-bg: #552881; --card: #1b1147b8; --card-line: #aa4678;
-                    --art: url(/img/themes/drive_1_19b1121feb.png) center top / cover no-repeat; }
     /* Text posts lie straight on the picture, so they get the site's own post box. */
     .big .caption { padding: 12px; border: 1px var(--line-style, solid) var(--card-line); border-radius: 4px; background: var(--card); }
     button { min-width: 48px; min-height: 48px; padding: 0 12px; border: 0; background: none; color: inherit; font: 600 16px sans-serif; }
@@ -319,7 +308,6 @@
     .board { display: block; width: 100%; padding: 0 16px; text-align: left; font-weight: 400; }
     .board[hidden] { display: none; }
     .board b { display: inline-block; min-width: 64px; }
-    .swatch { display: inline-block; width: 28px; height: 28px; margin-right: 16px; border: 2px solid var(--ref); border-radius: 50%; background: var(--bg); vertical-align: middle; }
     .thumb { position: relative; width: 130px; height: 130px; margin: 8px 8px 0 0; padding: 0; border-radius: 10px; overflow: hidden; background: #8883; }
     .thumb img { width: 100%; height: 100%; object-fit: cover; }
     .thumb span { position: absolute; left: 6px; bottom: 6px; padding: 1px 6px; border-radius: 6px; background: #000a; color: #fff; font-size: 12px; }
@@ -343,9 +331,6 @@
     .pill[hidden] { display: none; }
   `);
   root.adoptedStyleSheets = [css];
-  const savedTheme = _theme?.getTheme(); // MainActivity.kt remembers it
-  let theme = Object.hasOwn(THEMES, savedTheme) ? savedTheme : 'stars';
-  host.className = theme;
   const mount = () => document.documentElement?.append(host);
   // At document start the page may not have its <html> yet.
   if (document.documentElement) mount();
@@ -1312,23 +1297,6 @@
     openLayer(layer);
   }
 
-  function openThemes() {
-    openSheet('Motyw', make('div', { className: 'posts' }, ...Object.entries(THEMES).map(([name, title]) => {
-      const el = button('', () => {
-        theme = host.className = name;
-        _theme?.setTheme(name);
-        goBack();
-      }, 'board');
-      const swatch = make('span', { className: 'swatch' });
-      const colours = [...css.cssRules].find(rule => rule.selectorText === `:host(.${name})`).style;
-      swatch.style.background = colours.getPropertyValue('--bg');
-      swatch.style.borderColor = colours.getPropertyValue('--ref');
-      el.append(swatch, title);
-      if (name === theme) el.setAttribute('aria-current', 'true');
-      return el;
-    })));
-  }
-
   function openBoardList(board) {
     const pick = name => goBack(() => showBoard(name));
     const row = (name, code, title) => {
@@ -1588,8 +1556,7 @@
       tabs.includes(board) ? button('Działy ▾', () => openBoardList(board)) : tab(board, `/${board}/ ▾`, () => openBoardList(board)),
       Object.assign(button('↻', () => showBoard(board)), { ariaLabel: 'Odśwież' }),
       button('Widok', () => openView(board)),
-      button('Zakładki', openBooks),
-      Object.assign(button('🎨', openThemes), { ariaLabel: 'Motyw' })), pullHint);
+      button('Zakładki', openBooks)), pullHint);
     let settle;
     feed.el.onscroll = () => { clearTimeout(settle); settle = setTimeout(save, 500); };
     if (!saved) return loadMore();
