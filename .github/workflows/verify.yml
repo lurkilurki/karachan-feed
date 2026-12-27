@@ -1,0 +1,68 @@
+name: Verify
+
+on:
+  push:
+    branches:
+      - main
+      - wersja-2.8
+      - "review/**"
+  pull_request:
+    branches:
+      - main
+      - wersja-2.8
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  feed-regression:
+    name: Feed regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@v2.2.0
+        with:
+          chrome-version: stable
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check app/src/main/assets/feed.js
+          node --check test/feed.test.mjs
+
+      - name: Run browser regression suite
+        run: node test/feed.test.mjs
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+
+  android-build:
+    name: Android debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Build debug APK
+        run: ./gradlew --no-daemon assembleDebug

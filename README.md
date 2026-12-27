@@ -1,0 +1,71 @@
+# Karachan
+
+Karachan is an Android client for [karachan.org](https://karachan.org). It replaces the site's board pages with a focused, full-screen feed while keeping the site's threads and media accessible.
+
+## How it works
+
+The app is intentionally small and has three main parts:
+
+- **Android host** — `MainActivity.kt` owns the WebView, portrait orientation, system UI, deep links, lifecycle handling, back navigation, and the token-protected native actions.
+- **Feed UI** — `app/src/main/assets/feed.js` runs on the supported Karachan origins. It reads the site's HTML, builds the feed inside a Shadow DOM, and fetches additional board pages and thread pages as needed.
+- **Media saving** — `MediaSaver.kt` streams downloaded files into Android's MediaStore. It limits file size and concurrent saves, sanitizes names, checks file signatures, and removes incomplete files.
+
+The app starts at `/s/`. A newly launched session opens the random feed; returning to an existing session restores the saved board and reading position. Board and thread links from outside the app are accepted only for `karachan.org` and `www.karachan.org`.
+
+## Features
+
+### Reading and navigation
+- Full-screen, one-post-at-a-time vertical feed with a short custom swipe animation.
+- Pull-to-refresh from the first post.
+- Board directory with search and random posts sampled from different boards.
+- Thread panel with quote navigation, newest/oldest sorting, and a full-screen media viewer.
+- Bookmarks stored locally (up to 100).
+- Saved reading position and a board-scoped offline feed cache.
+- Optional hiding of previously seen posts.
+
+### Media
+- Image and video feeds with horizontal carousels for posts containing multiple files.
+- Lazy media loading and unloading to keep long sessions lighter.
+- Two-finger image/video zoom.
+- Inline video playback, scrubbing, and playback speeds of 1×, 1.5×, and 2×.
+- Saving one file or all files from a post to the Android gallery, with progress and duplicate checks.
+- Share and copy actions for post links and text.
+
+### App behavior
+- Single Stars theme, portrait orientation, and Android back-button integration.
+- Terms acceptance and recovery from the site's browser/anti-bot check.
+- External links open outside the app; only the two supported Karachan HTTPS origins stay in the WebView.
+- WebView file/content access and mixed content are disabled, Safe Browsing is enabled, and native bridge calls require a per-launch token.
+
+## Build
+
+Requirements: JDK 21, Android SDK Platform 36, and the Android SDK build tools available to Gradle.
+
+```sh
+./gradlew --no-daemon assembleDebug
+```
+
+The debug APK is written to `app/build/outputs/apk/debug/`.
+
+For a signed release build, configure these Gradle properties or environment variables:
+
+- `RELEASE_STORE_FILE`
+- `RELEASE_STORE_PASSWORD`
+- `RELEASE_KEY_ALIAS`
+- `RELEASE_KEY_PASSWORD`
+
+Do not distribute a release APK that is signed with the local debug key.
+
+## Regression tests
+
+The feed regression suite runs the actual `feed.js` in headless Chrome against a local, synthetic board. It covers feed parsing and rendering, navigation and history, touch gestures, media lazy-loading, save/share bridge behavior, offline recovery, bookmarks, and previously fixed regressions.
+
+Requirements: Node.js 22 or newer and Chrome/Chromium.
+
+```sh
+CHROME=/path/to/chrome node test/feed.test.mjs
+```
+
+The test has no npm dependencies. It uses Node's built-in test/runtime modules and the browser's remote debugging protocol.
+
+GitHub Actions runs the browser regression suite and builds the Android debug APK on pushes and pull requests. The browser suite tests the JavaScript feed; the Android job compiles the native app. Native MediaStore behavior still needs device-level verification.
