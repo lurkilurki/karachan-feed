@@ -34,7 +34,7 @@ The app starts at `/s/`. A newly launched session opens the random feed; returni
 ### App behavior
 - Single Stars theme, portrait orientation, and Android back-button integration.
 - Terms acceptance and recovery from the site's browser/anti-bot check.
-- External links open outside the app; only the two supported Karachan HTTPS origins stay in the WebView.
+- External main-frame navigation opens outside the app; the supported Karachan HTTPS origins are the only origins where the feed UI is injected.
 - WebView file/content access and mixed content are disabled, Safe Browsing is enabled, and native bridge calls require a per-launch token.
 
 ## Build
