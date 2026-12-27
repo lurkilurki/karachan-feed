@@ -1,6 +1,9 @@
 name: Verify
 
-on: push
+on:
+  push:
+  pull_request:
+    branches: [main, wersja-2.8]
 
 permissions:
   contents: read
