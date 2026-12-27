@@ -3,7 +3,10 @@ package org.karafeed
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.AudioManager
@@ -66,6 +69,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Vertical only. Set before the window is shown, and again if a new link arrives.
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         volumeControlStream = AudioManager.STREAM_MUSIC
         // Android keeps this state when it stops the app in the background, but not after the user closes it.
         val returning = (savedInstanceState != null).toString()
@@ -95,6 +100,9 @@ class MainActivity : Activity() {
             }
             // Without this Android frees the page soon after the app goes to the background.
             setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            // A long press must not open Android's image menu over the feed.
+            isLongClickable = true
+            setOnLongClickListener { true }
             addJavascriptInterface(saver, "KaraSaver")
             addJavascriptInterface(Theme(), "KaraTheme")
             addJavascriptInterface(Host(), "KaraHost")
@@ -187,7 +195,22 @@ class MainActivity : Activity() {
                 )
             }
         }
-        web.loadUrl(START)
+        web.loadUrl(launchUrl())
+    }
+
+    /** Launcher opens the board. A karachan.org link from outside opens that exact page. */
+    private fun launchUrl(): String {
+        val data = intent?.data ?: return START
+        return if (isSite(data)) data.toString() else START
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        val data = intent.data ?: return
+        if (!isSite(data) || isFinishing || isDestroyed) return
+        web.loadUrl(data.toString())
     }
 
     private fun showLoadError(view: WebView, retryUrl: String, reason: CharSequence) {
@@ -318,6 +341,19 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun copy(token: String, text: String) {
+            if (!valid(token) || text.length > 12_000) return
+            val clean = text.replace("\u0000", "").trim().take(8000)
+            if (clean.isEmpty()) return
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val clipboard = getSystemService(ClipboardManager::class.java) ?: return@runOnUiThread
+                clipboard.setPrimaryClip(ClipData.newPlainText("karachan", clean))
+                Toast.makeText(this@MainActivity, "Skopiowano", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
         fun share(token: String, url: String) {
             if (!valid(token) || url.length > 2_000) return
             val uri = Uri.parse(url)
@@ -346,6 +382,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         web.onResume()
     }
 

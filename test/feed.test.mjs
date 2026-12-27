@@ -138,7 +138,7 @@ try {
       begin: (t, name) => { saved.name = name; return 1; }, append: (t, id, b64) => { saved.data += atob(b64); return true; },
       finish: (t, id, ok) => { saved.ok = ok; return ok; } };
     window.hostCalls = [];
-    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'share'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
+    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'copy', 'share'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
     window.KaraTheme = { getTheme: () => localStorage.testTheme || 'nieznany', setTheme: (...args) => { window.theme = args; } };
     ${testJs}\n${testJs}` });
   await send('Page.navigate', { url: `${origin}/s/` });
@@ -162,7 +162,16 @@ try {
   // A finger drag that starts on a picture must move the feed, never the picture.
   await send('Emulation.setTouchEmulationEnabled', { enabled: true });
   assert.ok(await js(`all('.media').every(m => { m.scrollTop = 50; const moved = m.scrollTop; m.scrollTop = 0; return moved === 0; })`), 'pictures cannot move up or down');
-  await send('Input.synthesizeScrollGesture', { x: 190, y: 700, yDistance: -600, speed: 1500, gestureSourceType: 'touch' });
+  const drag = async (from, to) => {
+    const point = (type, y) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 190, y, id: 0 }] });
+    await point('touchStart', from);
+    for (let i = 1; i <= 6; i++) {
+      await point('touchMove', from + (to - from) * i / 6);
+      await new Promise(done => setTimeout(done, 16));
+    }
+    await point('touchEnd');
+  };
+  await drag(700, 420);
   await until(`Math.round(root.querySelector('.feed').scrollTop / innerHeight) === 1`);
   await js(`all('article')[1].scrollIntoView()`);
   await shot('3-text.png');
@@ -183,7 +192,15 @@ try {
   })();
   assert.ok(middle.height < 90, 'folded to three lines');
   await shot('7-folded.png');
-  const swipe = (y, yDistance) => send('Input.synthesizeScrollGesture', { x: 100, y, yDistance, speed: 1500, gestureSourceType: 'touch' });
+  const swipe = async (y, yDistance) => {
+    const point = (type, yy) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 100, y: yy, id: 0 }] });
+    await point('touchStart', y);
+    for (let i = 1; i <= 6; i++) {
+      await point('touchMove', y + yDistance * i / 6);
+      await new Promise(done => setTimeout(done, 12));
+    }
+    await point('touchEnd');
+  };
   const at = `Math.round(root.querySelector('.feed').scrollTop / innerHeight)`;
   await js(`(() => { all('article')[2].scrollIntoView(); all('article')[3].scrollIntoView(); })()`);
   await swipe(middle.y, -600);
@@ -192,7 +209,8 @@ try {
   await js(`all('article')[3].scrollIntoView()`);
   await new Promise(done => setTimeout(done, 500));
   assert.equal(await js(at), 3);
-  await send('Input.synthesizeTapGesture', { x: middle.x, y: middle.y, gestureSourceType: 'touch' });
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: middle.x, y: middle.y, id: 0 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await until(`${long}.clientHeight > 300`);
   await shot('8-open.png');
   await swipe(600, -250);
@@ -203,7 +221,9 @@ try {
 
   // Holding a finger on text must not select it, or Android's copy menu stays on the screen while scrolling.
   await js(`(() => { window.selected = 0; document.addEventListener('selectionchange', () => { if (String(getSelection()) || getSelection().type === 'Range') window.selected++; }); })()`);
-  await send('Input.synthesizeTapGesture', { x: middle.x - 60, y: middle.y, duration: 1200, gestureSourceType: 'touch' });
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: middle.x - 60, y: middle.y, id: 0 }] });
+  await new Promise(done => setTimeout(done, 1200));
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await new Promise(done => setTimeout(done, 300));
   assert.equal(await js(`window.selected`), 0, 'a long press selects nothing');
   assert.deepEqual(await js(`[...new Set(all('.text, .meta, button').map(e => getComputedStyle(e).userSelect))]`), ['none']);
@@ -286,7 +306,8 @@ try {
   await js(`all('article')[0].scrollIntoView()`);
   await new Promise(done => setTimeout(done, 500));
   const saveAt = await js(`(() => { const r = [...all('article')[0].querySelectorAll('button')].find(b => b.textContent.includes('Zapisz')).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-  await send('Input.synthesizeTapGesture', { ...saveAt, gestureSourceType: 'touch' });
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: saveAt.x, y: saveAt.y, id: 0 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await until(`saved.ok !== undefined && root.textContent.includes('Zapisano')`);
   const last = await js(`saved`);
   assert.equal(last.ok, true);
@@ -300,17 +321,19 @@ try {
     await js(`all('article')[${card}].scrollIntoView()`);
     await new Promise(done => setTimeout(done, 500));
     const at = await js(`(() => { const r = [...all('article')[${card}].querySelectorAll('button')].find(b => b.textContent.includes('${label}')).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-    await send('Input.synthesizeTapGesture', { ...at, gestureSourceType: 'touch' });
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y, id: 0 }] });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
   const textCard = await js(`all('article').findIndex(a => a.textContent.includes('plain text'))`);
   await js(`(() => { hostCalls.length = 0; const b = [...all('article')[${textCard}].querySelectorAll('.tools button')]; b.forEach(x => x.click()); })()`);
   assert.equal(await js(`hostCalls.length`), 0, 'a script cannot share');
   await tap(textCard, 'Link');
   await until(`hostCalls.some(c => c[0] === 'share')`);
-  assert.match(await js(`hostCalls.find(c => c[0] === 'share')[1]`), /\/s\/res\/\d+\.html/);
+  assert.match(await js(`hostCalls.find(c => c[0] === 'share')[1]`), /\/s\/res\/\d+\.html#p\d+/);
   // Sound is always on, even if an earlier version stored it as off, and there is no button for it or for copying.
-  assert.ok(await js(`all('video').length > 0 && all('video').every(v => !v.muted)`));
-  assert.deepEqual(await js(`all('button').filter(b => /Kopiuj|Dźwięk/.test(b.textContent)).length`), 0);
+  assert.ok(await js(`all('video').length > 0 && all('video').every(v => v.muted)`), 'a remembered mute stays muted');
+  assert.ok(await js(`all('[aria-label="Dźwięk"]').length > 0`));
+  assert.ok(await js(`all('button').some(b => b.textContent === 'Kopiuj')`), 'post text can be copied');
   await js(`all('article')[1].scrollIntoView()`);
 
   await js(`all('article')[1].querySelector('.open').click()`);
@@ -342,7 +365,7 @@ try {
   await js(`(() => { window.played = []; HTMLMediaElement.prototype.play = function () { played.push(this.dataset.src); return Promise.resolve(); };
     all('article')[2].scrollIntoView(); })()`);
   await until(`played.length > 0`);
-  assert.ok(await js(`all('video').every(v => !v.muted)`), 'sound is on');
+  assert.ok(await js(`all('video').every(v => v.muted)`), 'sound stays muted until the button is used');
   await js(`all('article')[2].querySelector('.open').click()`);
   await until(`all('.row').length === 3`);
   await js(`all('.thumb').at(-1).click()`);

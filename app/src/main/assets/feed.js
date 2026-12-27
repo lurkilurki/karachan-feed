@@ -19,6 +19,7 @@
   const _host = hostBridge && {
     toast: hostBridge.toast.bind(hostBridge),
     haptic: hostBridge.haptic.bind(hostBridge),
+    copy: typeof hostBridge.copy === 'function' ? hostBridge.copy.bind(hostBridge) : null,
     share: hostBridge.share.bind(hostBridge),
   };
 
@@ -54,6 +55,18 @@
   // The same names are in MainActivity.kt, which remembers the choice.
   const THEMES = { stars: 'Stars', drive: 'Drive', dark_roach: 'Dark Roach' };
   const RANDOM = 'losowe'; // not a board: random thread-starting posts from every board
+  const NSFW = new Set(['g', 's']);
+  const canSave = Boolean(_saver && hostReady);
+  let soundOn = true;
+  let nsfwOn = false;
+  let hideSeen = false;
+  let feedFilter = 'all';
+  try { if (localStorage.karaMuted === '1') soundOn = false; } catch { /* storage off */ }
+  try { nsfwOn = localStorage.karaNsfw === '1'; } catch { /* storage off */ }
+  try { hideSeen = localStorage.karaHideSeen === '1'; } catch { /* storage off */ }
+  try {
+    if (['all', 'image', 'video', 'text'].includes(localStorage.karaFilter)) feedFilter = localStorage.karaFilter;
+  } catch { /* storage off */ }
 
   const safeDecode = value => {
     try { return _decode(value); } catch { return value; }
@@ -70,8 +83,15 @@
   const isBoardName = name => name === RANDOM || BOARDS.includes(name);
 
   const GUARD = Symbol.for('karaFeedActive');
-  const startBoard = (path(location.href).match(/^\/([^/]+)\/?(?:(?:index|0)\.html)?$/) || [])[1];
-  if (!BOARDS.includes(startBoard) || globalThis[GUARD] || window.__karaFeed) return;
+  const herePath = path(location.href);
+  const boardFromPath = (herePath.match(/^\/([^/]+)(?:\/|$)/) || [])[1];
+  const pathBoard = BOARDS.includes(boardFromPath) ? boardFromPath : '';
+  const isIndexDoc = /^\/([^/]+)\/?(?:(?:index|0)\.html)?$/.test(herePath);
+  const deepThreadMatch = herePath.match(/^\/([^/]+)\/res\/(\d+)\.html$/);
+  const deepHash = (location.hash.match(/^#p(\d+)$/) || [])[1] || '';
+  // Launcher always opens /s/, which is only the bootstrap page. Any other board URL is an explicit open.
+  const openedBoard = deepThreadMatch || !isIndexDoc || (pathBoard && pathBoard !== 's') ? pathBoard : '';
+  if (!pathBoard || globalThis[GUARD] || window.__karaFeed) return;
   globalThis[GUARD] = true;
   try {
     Object.defineProperty(window, '__karaFeed', { value: true, writable: false, configurable: false });
@@ -284,7 +304,7 @@
     .rail button { width: 68px; min-height: 60px; padding: 4px; border-radius: 14px; background: var(--chip); font-size: 12px; }
     .rail b { display: block; font-size: 22px; line-height: 1.2; }
     .green { color: var(--green); }
-    .ref { min-width: 0; min-height: 0; padding: 4px 0; color: var(--ref); font: inherit; text-align: left; overflow-wrap: anywhere; }
+    .ref { min-width: 0; min-height: 32px; padding: 8px 2px; color: var(--ref); font: inherit; text-align: left; overflow-wrap: anywhere; display: inline-block; }
     nav { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: safe center; overflow-x: auto; scrollbar-width: none;
           color: var(--dim); background: linear-gradient(var(--solid) 70%, transparent); text-shadow: 0 0 4px var(--bg); }
     nav button { flex-shrink: 0; min-width: 40px; font-size: clamp(13px, 4vw, 17px); padding: 0 clamp(5px, 2vw, 10px); white-space: nowrap; }
@@ -297,6 +317,7 @@
     .row.target { background: var(--mark); }
     .posts h3 { padding: 18px 16px 4px; color: var(--dim); font-size: 14px; }
     .board { display: block; width: 100%; padding: 0 16px; text-align: left; font-weight: 400; }
+    .toggle { display: block; width: 100%; padding: 0 16px; text-align: left; color: var(--dim); font-weight: 400; }
     .board[hidden] { display: none; }
     .board b { display: inline-block; min-width: 64px; }
     .swatch { display: inline-block; width: 28px; height: 28px; margin-right: 16px; border: 2px solid var(--ref); border-radius: 50%; background: var(--bg); vertical-align: middle; }
@@ -314,6 +335,13 @@
     .message { position: absolute; top: 0; right: 0; bottom: 0; left: 0; padding: 64px 24px 24px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
     .message > :first-child { margin-top: auto; } .message > :last-child { margin-bottom: auto; }
     .primary { background: var(--accent); color: var(--on-accent); border-radius: 12px; }
+    .scrub { position: absolute; top: 58px; left: 12px; right: 12px; z-index: 3; display: flex; align-items: center; gap: 8px;
+             padding: 4px 8px; border-radius: 12px; background: var(--chip); }
+    .scrub input { flex: 1; min-width: 0; min-height: 32px; accent-color: var(--ref); }
+    .scrub span, .scrub button { min-width: 0; min-height: 32px; padding: 0; color: var(--fg); font-size: 12px; }
+    .pill { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 4; min-height: 36px; padding: 0 14px;
+            border-radius: 999px; background: var(--accent); color: var(--on-accent); }
+    .pill[hidden] { display: none; }
   `);
   root.adoptedStyleSheets = [css];
   const savedTheme = _theme?.getTheme(); // MainActivity.kt remembers it
@@ -346,6 +374,7 @@
     const top = layers[layers.length - 1];
     if (document.hidden || top?.classList.contains('shade')) return;
     (top || root).querySelector('.feed')?.querySelectorAll('video[data-visible="1"]:not([data-held="1"])').forEach(v => {
+      v.muted = !soundOn;
       if (!v.getAttribute('src') && v.dataset.src) v.src = v.dataset.src;
       v.play().catch(() => {});
     });
@@ -492,6 +521,16 @@
     const label = (icon, text) => {
       if (el.isConnected) replace(el, make('b', {}, icon), text);
     };
+    if (!canSave) {
+      label('⚠️', 'Zapis wyłączony');
+      return;
+    }
+    if (savedUrls.has(url)) {
+      label('✅', 'Już jest');
+      try { _host.toast(SAVE_TOKEN, 'Ten plik jest już w galerii'); } catch { /* bridge gone */ }
+      setTimeout(() => { if (el.isConnected) { el.disabled = false; label('⬇️', 'Zapisz'); } }, 1600);
+      return;
+    }
     el.disabled = true;
     label('⏳', '0%');
     let id = -1;
@@ -536,6 +575,7 @@
       id = -1;
       if (!_saver.finish(SAVE_TOKEN, opened, true)) throw new Error('błąd zapisu');
       label('✅', 'Zapisano');
+      rememberSaved(url);
       buzz();
       if (hostReady) {
         try { _host.toast(SAVE_TOKEN, 'Zapisano w galerii'); } catch { /* bridge gone */ }
@@ -559,11 +599,37 @@
     try { _host.haptic(SAVE_TOKEN); } catch { /* bridge gone */ }
   }
 
+  function copyText(value) {
+    const clean = String(value || '').replace(/\u0000/g, '').trim().slice(0, 8000);
+    if (!clean) return;
+    if (hostReady && _host.copy) {
+      try { _host.copy(SAVE_TOKEN, clean); buzz(); return; } catch { /* fall through */ }
+    }
+    navigator.clipboard?.writeText(clean).catch(() => {});
+  }
+
   function shareLink(url) {
     if (hostReady) {
       try { _host.share(SAVE_TOKEN, url); buzz(); return; } catch { /* fall through */ }
     }
     navigator.clipboard?.writeText(url).catch(() => {});
+  }
+
+  function postUrl(post) {
+    const threadUrl = post?.thread ? safeUrl(post.thread) : null;
+    if (!isHttpUrl(threadUrl) || !isSameOrigin(threadUrl)) return post?.share || '';
+    const base = threadUrl.href.split('#')[0];
+    return post.id ? `${base}#p${post.id}` : base;
+  }
+
+  const SAVED_FILES = 'karaSavedUrls';
+  let savedUrls = new Set();
+  try { savedUrls = new Set(JSON.parse(localStorage.getItem(SAVED_FILES)) || []); } catch { /* storage off */ }
+  function rememberSaved(url) {
+    savedUrls.add(url);
+    const list = [...savedUrls].slice(-400);
+    savedUrls = new Set(list);
+    try { localStorage.setItem(SAVED_FILES, JSON.stringify(list)); } catch { /* storage off */ }
   }
 
   function slide(url, thumb) {
@@ -574,6 +640,7 @@
     el.dataset.src = url;
     if (thumb) el.dataset.thumb = thumb;
     if (isVideo) {
+      el.muted = !soundOn;
       if ('disablePictureInPicture' in el) el.disablePictureInPicture = true;
       el.onclick = () => {
         el.dataset.held = el.paused ? '' : '1'; // paused by hand: playVisible leaves it alone until it is swiped away
@@ -582,6 +649,36 @@
       };
     }
     const box = make('div', { className: 'slide' }, el);
+    if (isVideo) {
+      const clock = seconds => {
+        if (!Number.isFinite(seconds)) return '0:00';
+        const whole = Math.max(0, Math.floor(seconds));
+        return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+      };
+      const range = make('input', { type: 'range', min: '0', max: '1000', value: '0' });
+      const time = make('span', {}, '0:00');
+      const rates = [1, 1.5, 2];
+      const speed = make('button', { type: 'button', textContent: '1×' });
+      speed.onclick = event => {
+        if (!event.isTrusted) return;
+        const next = rates[(rates.indexOf(el.playbackRate) + 1) % rates.length];
+        el.playbackRate = next;
+        speed.textContent = String(next).replace('.', ',') + '×';
+      };
+      range.addEventListener('pointerdown', () => { range.dataset.drag = '1'; });
+      const releaseScrub = () => { delete range.dataset.drag; };
+      range.addEventListener('pointerup', releaseScrub);
+      range.addEventListener('pointercancel', releaseScrub);
+      range.addEventListener('input', () => {
+        if (el.duration) el.currentTime = el.duration * Number(range.value) / 1000;
+      });
+      el.addEventListener('timeupdate', () => {
+        if (range.dataset.drag || !el.duration) return;
+        range.value = String(Math.round(el.currentTime / el.duration * 1000));
+        time.textContent = `${clock(el.currentTime)} / ${clock(el.duration)}`;
+      });
+      box.append(make('div', { className: 'scrub' }, range, time, speed));
+    }
     let errGen = 0;
     let errAbort = null;
     const clearProblem = () => {
@@ -648,6 +745,16 @@
     return el;
   }
 
+  function loadBooks() {
+    try {
+      const list = JSON.parse(localStorage.getItem('karaBookmarks'));
+      return Array.isArray(list) ? list.filter(b => b && typeof b.thread === 'string' && typeof b.id === 'string').slice(0, 100) : [];
+    } catch { return []; }
+  }
+  function storeBooks(list) {
+    try { localStorage.setItem('karaBookmarks', JSON.stringify(list.slice(0, 100))); } catch { /* storage off */ }
+  }
+
   function card(post, zoomResets) {
     const el = make('article', { className: 'card' });
     const media = post.files.size > 0;
@@ -664,10 +771,20 @@
       const strip = el.querySelector('.media');
       const index = () => strip.clientWidth ? Math.round(strip.scrollLeft / strip.clientWidth) : 0;
       zoomResets.push(pinchZoom(el, () => strip.children[index()]));
-      const save = make('button', {}, make('b', {}, '⬇️'), 'Zapisz');
-      // Only a real tap saves; the site's own scripts cannot press this button.
-      save.addEventListener('click', event => { if (event.isTrusted) saveFile([...post.files.keys()][index()], save); });
+      const save = make('button', {}, make('b', {}, canSave ? '⬇️' : '⚠️'), canSave ? 'Zapisz' : 'Zapis wyłączony');
+      if (!canSave) save.disabled = true;
+      else save.addEventListener('click', event => { if (event.isTrusted) saveFile([...post.files.keys()][index()], save); });
       rail.append(save);
+      if (canSave && post.files.size > 1) {
+        const all = make('button', {}, make('b', {}, '⬇️'), 'Wszystkie');
+        all.addEventListener('click', async event => {
+          if (!event.isTrusted || all.disabled) return;
+          all.disabled = true;
+          for (const url of post.files.keys()) await saveFile(url, all);
+          all.disabled = false;
+        });
+        rail.append(all);
+      }
       if (post.files.size > 1) {
         const badge = make('div', { className: 'dots' }, `1 / ${post.files.size}`);
         el.append(badge);
@@ -681,16 +798,35 @@
     if (isSameOrigin(threadUrl) && isHttpUrl(threadUrl)) {
       rail.append(make('button', { className: 'open', onclick: () => openThread(post) }, make('b', {}, '💬'), 'Wątek'));
     }
-    if (isSameOrigin(threadUrl) && isHttpUrl(threadUrl)) {
-      el.querySelector('.info').append(make('div', { className: 'tools' }, button('Link', event => {
-        if (event.isTrusted) shareLink(threadUrl.href);
-      })));
+    const href = post.share || postUrl(post);
+    const tools = make('div', { className: 'tools' });
+    if (text) tools.append(button('Kopiuj', event => {
+      if (!event.isTrusted) return;
+      copyText(plainText(el.querySelector('.text')));
+    }));
+    if (href) tools.append(button('Link', event => { if (event.isTrusted) shareLink(href); }));
+    const threadKey = post.markThread || post.thread;
+    if (threadKey) {
+      const marked = () => loadBooks().some(b => b.thread === threadKey && b.id === post.id);
+      const mark = button(marked() ? 'W zakładkach' : 'Zakładka', event => {
+        if (!event.isTrusted) return;
+        const exists = marked();
+        let books = loadBooks().filter(b => !(b.thread === threadKey && b.id === post.id));
+        if (!exists) {
+          const snippet = text ? plainText(el.querySelector('.text')).replace(/\s+/g, ' ').slice(0, 80) : (post.id || '');
+          books.unshift({ thread: threadKey, id: post.id, board: post.board, title: snippet });
+        }
+        storeBooks(books);
+        mark.textContent = exists ? 'Zakładka' : 'W zakładkach';
+      });
+      tools.append(mark);
     }
+    if (tools.childNodes.length) el.querySelector('.info').append(tools);
     el.append(rail);
     return el;
   }
 
-  function makeFeed() {
+  function makeFeed(hooks = {}) {
     const el = make('div', { className: 'feed' });
     const zoomResets = [];
     const loadMedia = target => {
@@ -733,6 +869,7 @@
         else {
           glideFrame = 0;
           el.style.scrollSnapType = '';
+          if (index !== Math.round(from / (cardHeight() || 1))) buzz();
         }
       };
       glideFrame = requestAnimationFrame(step);
@@ -746,6 +883,7 @@
       return false;
     };
     el.addEventListener('touchstart', event => {
+      if (event.target.closest?.('.scrub')) return;
       if (event.touches.length > 1) { // a second finger zooms, so the feed goes straight to a post
         if (swipe?.own) {
           el.scrollTop = Math.round(el.scrollTop / cardHeight()) * cardHeight();
@@ -764,7 +902,7 @@
         const dx = x - swipe.x;
         const dy = y - swipe.y;
         if (!dx && !dy) return;
-        if (!event.cancelable || Math.abs(dx) > Math.abs(dy) || innerScrolls(event.target, dy)) {
+        if (event.target.closest?.('.scrub') || !event.cancelable || Math.abs(dx) > Math.abs(dy) || innerScrolls(event.target, dy)) {
           swipe = null; // the browser handles this one
           return;
         }
@@ -790,6 +928,17 @@
       const forward = Math.sign(speed);
       // A flick back towards where the finger started only undoes the drag.
       const wanted = !flick ? Math.round(at) : done.start + (forward === Math.sign(done.y - last.y) ? forward : 0);
+      // A long pull down on the first post reloads. A quick flick still just stays put.
+      if (hooks.onPull && event.type === 'touchend' && done.start === 0 && last && last !== first) {
+        const pulled = last.y - done.y;
+        const held = last.time - first.time;
+        if (pulled > 160 && held > 320) {
+          el.scrollTop = 0;
+          el.style.scrollSnapType = '';
+          hooks.onPull();
+          return;
+        }
+      }
       // One swipe moves by one post at most.
       glide(Math.max(0, done.start - 1, Math.min(wanted, done.start + 1, el.children.length - 1)));
     };
@@ -858,7 +1007,7 @@
         unloadMedia(v);
       });
     };
-    return { el, add, destroy };
+    return { el, add, destroy, goTo: glide };
   }
 
   // ---------- Thread panel and full-screen thread media ----------
@@ -866,6 +1015,7 @@
   let pendingAfterPop = null;
   let backing = false;
   let backFallback = null;
+  let skipLatePop = null;
 
   // Every layer is one history entry, so Android's back button closes the top one.
   function openLayer(layer) {
@@ -878,6 +1028,12 @@
     clearTimeout(backFallback);
     backFallback = null;
     backing = false;
+    if (skipLatePop) {
+      skipLatePop = null;
+      pauseAll();
+      playVisible();
+      return;
+    }
     // Two quick back presses can arrive as one event, so close down to the depth of the entry reached.
     [...root.querySelectorAll('.layer')].slice(event.state?.layer || 0).forEach(layer => {
       layer.abort?.abort();
@@ -900,6 +1056,7 @@
     if (backing) return;
     backing = true;
     history.back();
+    const token = {};
     backFallback = setTimeout(() => {
       if (!backing) return;
       backing = false;
@@ -909,9 +1066,14 @@
         top.cleanup?.();
         top.remove();
       }
+      // The real back event can arrive late and would close a second panel.
+      skipLatePop = token;
+      setTimeout(() => { if (skipLatePop === token) skipLatePop = null; }, 1500);
       const next = pendingAfterPop;
       pendingAfterPop = null;
       next?.();
+      pauseAll();
+      playVisible();
     }, 300);
   };
 
@@ -971,6 +1133,10 @@
         posts.forEach((p, idx) => {
           const row = make('div', { className: 'row' }, make('div', { className: 'meta' }, `${p.time} · ${p.id}`));
           if (p.html) row.append(postText(p, jump));
+          const href = postUrl(p);
+          if (href) row.append(make('div', { className: 'tools' }, button('Link', event => {
+            if (event.isTrusted) shareLink(href);
+          })));
           for (const [url, thumb] of p.files) {
             const tile = make('button', { className: 'thumb', onclick: () => openViewer(newestFirst ? [...posts].reverse() : posts, p, url, jump) },
               thumb ? make('img', { loading: 'lazy', src: thumb, alt: 'Miniatura' }) : 'Plik');
@@ -998,7 +1164,7 @@
   }
 
   function openViewer(posts, start, url, jump) {
-    const withMedia = posts.filter(p => p.files.size).map(p => ({ ...p, thread: '', onRef: jump }));
+    const withMedia = posts.filter(p => p.files.size).map(p => ({ ...p, share: postUrl(p), markThread: p.thread, thread: '', onRef: jump }));
     const startIdx = withMedia.findIndex(p => p.id === start.id);
     if (startIdx < 0) return;
     const viewer = makeFeed();
@@ -1074,6 +1240,15 @@
     } catch { return null; }
   }
 
+  function readFeedCache() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('karaFeedCache'));
+      if (!saved || !Array.isArray(saved.posts)) return null;
+      const posts = saved.posts.map(sanitizeSavedPost).filter(Boolean);
+      return posts.length ? { posts } : null;
+    } catch { return null; }
+  }
+
   let current;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { current?.save(); pauseAll(); } else playVisible();
@@ -1098,7 +1273,7 @@
     if (ready.length) return shuffle(ready.splice(0));
     let failure = null;
     for (let round = 0; round < 4 && !signal.aborted; round++) {
-      const pool = BOARDS.filter(b => b !== '*' && !emptyBoards.has(b));
+      const pool = BOARDS.filter(b => b !== '*' && !emptyBoards.has(b) && (nsfwOn || !NSFW.has(b)));
       if (!pool.length) break;
       const boards = shuffle(pool).slice(0, 3);
       const jobs = boards.map(async board => {
@@ -1200,11 +1375,50 @@
         heading.hidden = Boolean(q) && !any;
       }
     });
-    list.append(find, row(RANDOM, '🎲', 'Losowe posty ze wszystkich działów'));
+    list.append(find);
+    list.append(button(nsfwOn ? 'Losowe: z pornografią' : 'Losowe: bez pornografii', () => {
+      nsfwOn = !nsfwOn;
+      try { localStorage.karaNsfw = nsfwOn ? '1' : '0'; } catch { /* storage off */ }
+      if (board === RANDOM) goBack(() => showBoard(RANDOM));
+      else goBack(() => openBoardList(board));
+    }, 'toggle'));
+    list.append(row(RANDOM, '🎲', 'Losowe posty ze wszystkich działów'));
     for (const [group, boards] of Object.entries(GROUPS)) {
       list.append(make('h3', {}, group), ...Object.entries(boards).map(([name, title]) => row(name, `/${name}/`, title)));
     }
     openSheet('Działy', list);
+  }
+
+  function openView(board) {
+    const choose = (name, label) => button(label, () => {
+      feedFilter = name;
+      try { localStorage.karaFilter = name; } catch { /* storage off */ }
+      goBack(() => showBoard(board));
+    }, 'board');
+    openSheet('Widok', make('div', { className: 'posts' },
+      choose('all', 'Wszystko'),
+      choose('image', 'Obrazki'),
+      choose('video', 'Wideo'),
+      choose('text', 'Tekst'),
+      button(hideSeen ? 'Obejrzane: ukryte' : 'Obejrzane: widoczne', () => {
+        hideSeen = !hideSeen;
+        try { localStorage.karaHideSeen = hideSeen ? '1' : '0'; } catch { /* storage off */ }
+        goBack(() => showBoard(board));
+      }, 'board')));
+  }
+
+  function openBooks() {
+    const books = loadBooks();
+    const list = make('div', { className: 'posts' });
+    if (!books.length) list.append(make('div', { className: 'row' }, 'Brak zakładek.'));
+    for (const item of books) {
+      const label = item.title || item.id || 'Wątek';
+      list.append(make('button', {
+        className: 'board',
+        onclick: () => goBack(() => openThread({ id: item.id, thread: item.thread }, item.id)),
+      }, make('b', {}, item.board ? `/${item.board}/` : '★'), label));
+    }
+    openSheet('Zakładki', list);
   }
 
   function showBoard(board, readyDoc, saved) {
@@ -1216,12 +1430,15 @@
     const ready = [];
     current?.abort.abort();
     current?.destroy();
-    const feed = makeFeed();
+    const feed = makeFeed({ onPull: () => showBoard(board) });
     const state = current = { page: saved ? saved.page : -1, save, destroy: feed.destroy, abort: new _AbortController() };
     const pages = new Map(saved && saved.pages.length ? saved.pages : [[0, base]]);
     const key = p => `${p.thread}|${p.id}`;
     const shown = [];
     const seen = new Set(saved?.posts.map(key));
+    if (hideSeen) {
+      try { for (const id of JSON.parse(localStorage.getItem('karaSeen')) || []) seen.add(id); } catch { /* storage off */ }
+    }
     let status = make('div', { className: 'card' });
     const say = (text, label, action) => replace(status, message(text, button(label, action, 'primary')));
     let loading = false;
@@ -1236,6 +1453,13 @@
         const from = Math.max(0, index - before);
         const posts = shown.slice(from).map(p => ({ ...p, files: [...p.files] }));
         localStorage.setItem(SAVED, JSON.stringify({ at: Date.now(), board, page: state.page, pages: [...pages], posts, index: index - from }));
+        try { localStorage.setItem('karaFeedCache', localStorage.getItem(SAVED)); } catch { /* storage off */ }
+        if (hideSeen) {
+          const ids = new Set();
+          try { for (const id of JSON.parse(localStorage.getItem('karaSeen')) || []) ids.add(id); } catch { /* storage off */ }
+          ids.add(key(shown[index]));
+          try { localStorage.setItem('karaSeen', JSON.stringify([...ids].filter(id => typeof id === 'string').slice(-500))); } catch { /* storage off */ }
+        }
       };
       try {
         write(50);
@@ -1271,7 +1495,13 @@
       loading = true;
       replace(status, message('Wczytywanie…'));
       try {
-        const unseen = posts => posts.filter(p => !seen.has(key(p)) && seen.add(key(p)));
+        const passes = p => {
+          if (feedFilter === 'image') return [...p.files.keys()].some(u => !isVideoUrl(u));
+          if (feedFilter === 'video') return [...p.files.keys()].some(isVideoUrl);
+          if (feedFilter === 'text') return p.files.size === 0;
+          return true;
+        };
+        const unseen = posts => posts.filter(p => passes(p) && !seen.has(key(p)) && seen.add(key(p)));
         let added = 0;
         let repeats = 0;
         let emptyPages = 0;
@@ -1336,6 +1566,14 @@
           say('Nie znaleziono nowych postów.', 'Losuj od nowa', () => showBoard(RANDOM));
           return;
         }
+        if (!error.status && !shown.length) {
+          const cached = readFeedCache();
+          if (cached?.posts.length) {
+            addPosts(cached.posts);
+            say('Brak połączenia. Pokazuję ostatnio zapisane posty.', 'Spróbuj ponownie', loadMore);
+            return;
+          }
+        }
         // A 403 here usually means the browser check expired; a real page load shows it again.
         // Without a connection a page load would only replace the app with the browser's error page.
         const reload = () => {
@@ -1360,12 +1598,25 @@
       if (name === board) el.setAttribute('aria-current', 'page');
       return el;
     };
+    const soundBtn = Object.assign(button(soundOn ? '🔊' : '🔇', event => {
+      if (!event.isTrusted) return;
+      soundOn = !soundOn;
+      try { localStorage.karaMuted = soundOn ? '0' : '1'; } catch { /* storage off */ }
+      root.querySelectorAll('video').forEach(v => { v.muted = !soundOn; });
+      soundBtn.textContent = soundOn ? '🔊' : '🔇';
+    }), { ariaLabel: 'Dźwięk' });
+    const pill = button('Na górę', () => feed.goTo(0), 'pill');
+    pill.hidden = true;
+    feed.el.addEventListener('scroll', () => { pill.hidden = feed.el.scrollTop < 40; }, { passive: true });
     feed.el.append(status);
     replace(root, feed.el, make('nav', {},
       tab(RANDOM, 'Losowe'), tab('*', '/*/'), tab('s', '/s/'),
       tabs.includes(board) ? button('Działy ▾', () => openBoardList(board)) : tab(board, `/${board}/ ▾`, () => openBoardList(board)),
       Object.assign(button('↻', () => showBoard(board)), { ariaLabel: 'Odśwież' }),
-      Object.assign(button('🎨', openThemes), { ariaLabel: 'Motyw' })));
+      soundBtn,
+      button('Widok', () => openView(board)),
+      button('Zakładki', openBooks),
+      Object.assign(button('🎨', openThemes), { ariaLabel: 'Motyw' })), pill);
     let settle;
     feed.el.onscroll = () => { clearTimeout(settle); settle = setTimeout(save, 500); };
     if (!saved) return loadMore();
@@ -1459,12 +1710,15 @@
   async function start() {
     if (isChallenge()) { host.remove(); return; } // Cloudflare's check must stay visible and usable
     const open = () => {
-      const saved = savedPlace();
+      const saved = openedBoard ? null : savedPlace();
       const storedBoard = sessionStorage.karaBoard;
-      const board = isBoardName(storedBoard) ? storedBoard : RANDOM;
-      // An error page has no posts: fetching the board again then shows the real error.
-      const doc = !saved && board === startBoard && document.querySelector(POST) ? document.cloneNode(true) : null;
-      return saved ? showBoard(saved.board, null, saved) : showBoard(board, doc);
+      const board = openedBoard || (isBoardName(storedBoard) ? storedBoard : RANDOM);
+      const doc = !saved && !openedBoard && board === pathBoard && isIndexDoc && document.querySelector(POST) ? document.cloneNode(true) : null;
+      const shown = saved ? showBoard(saved.board, null, saved) : showBoard(board, doc);
+      if (!saved && deepThreadMatch) {
+        openThread({ id: deepHash || deepThreadMatch[2], thread: location.href.split('#')[0] }, deepHash || deepThreadMatch[2]);
+      }
+      return shown;
     };
     const begin = async () => {
       replace(root, message('Przygotowuję pliki…'));
