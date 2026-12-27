@@ -152,6 +152,12 @@ try {
       begin: (t, name) => { saved.name = name; begun.push(name); return 1; }, append: (t, id, b64) => { saved.data += atob(b64); return true; },
       finish: (t, id, ok) => { saved.ok = ok; if (ok) gallery.push(saved.name); return ok; } };
     window.hostCalls = [];
+    const NativeIntersectionObserver = window.IntersectionObserver;
+    window.ioInstances = [];
+    window.IntersectionObserver = class extends NativeIntersectionObserver {
+      constructor(callback, options) { super(callback, options); this.didDisconnect = false; window.ioInstances.push(this); }
+      disconnect() { this.didDisconnect = true; return super.disconnect(); }
+    };
     window.KaraHost = Object.fromEntries(['toast', 'haptic', 'copy', 'share', 'openLinkSettings'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
     ${testJs}\n${testJs}` });
   await send('Page.navigate', { url: `${origin}/s/` });
@@ -433,6 +439,7 @@ try {
   await js(`click('/*/')`);
   await until(`root.textContent.includes('długi 0-0')`);
   await pause(2500);
+  assert.ok(await js(`window.ioInstances.slice(0, 3).every(observer => observer.didDisconnect)`), 'replacing a board disconnects its feed observers');
   assert.equal(await js(position), 'długi 0-0', 'a board opens at its newest post');
   assert.deepEqual(opened, ['/*/'], 'only the first page is loaded');
   assert.equal(await js(`location.pathname`), '/s/', 'switching boards does not reload the page');
