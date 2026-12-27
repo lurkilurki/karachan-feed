@@ -1394,7 +1394,9 @@
       onPull: () => showBoard(board),
       onPullHint: hint => { pullHint.hidden = !hint; pullHint.textContent = hint; },
     });
-    const state = current = { page: saved ? saved.page : startPage - 1, save, destroy: feed.destroy, abort: new _AbortController() };
+    let more;
+    const state = current = { page: saved ? saved.page : startPage - 1, save,
+      destroy: () => { feed.destroy(); more?.disconnect(); }, abort: new _AbortController() };
     const pages = new Map(saved && saved.pages.length ? saved.pages : [[startPage, start]]);
     const key = p => `${p.thread}|${p.id}`;
     const shown = [];
@@ -1553,7 +1555,7 @@
         loading = false;
       }
     }
-    const more = new IntersectionObserver(entries => entries[entries.length - 1].isIntersecting && loadMore(),
+    more = new IntersectionObserver(entries => entries[entries.length - 1].isIntersecting && loadMore(),
       { root: feed.el, rootMargin: '300% 0px' });
 
     const tabs = [RANDOM, '*', 's'];
