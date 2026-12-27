@@ -184,8 +184,14 @@ try {
     }
     await point('touchEnd');
   };
+  // Older Android WebViews may not implement Array.prototype.at(). A normal swipe must still settle.
+  await js(`(() => { window.__originalArrayAt = Array.prototype.at; window.__compatErrors = [];
+    addEventListener('error', event => window.__compatErrors.push(event.message)); delete Array.prototype.at; })()`);
   await drag(700, 420);
-  await until(`Math.round(root.querySelector('.feed').scrollTop / innerHeight) === 1`);
+  await until(`Math.round(root.querySelector('.feed').scrollTop / innerHeight) === 1 && root.querySelector('.feed').style.scrollSnapType === ''`);
+  const compatErrors = await js(`window.__compatErrors`);
+  await js(`Array.prototype.at = window.__originalArrayAt; delete window.__originalArrayAt`);
+  assert.deepEqual(compatErrors, [], 'swipe release does not rely on Array.prototype.at');
   await js(`all('article')[1].scrollIntoView()`);
   await shot('3-text.png');
 
@@ -513,11 +519,23 @@ try {
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
 
+  // A numbered board deep link must show that page, not silently restart at page zero.
+  await js(`(() => { localStorage.removeItem('karaFeedPlace3'); sessionStorage.clear(); window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/1.html` });
+  await until(`!window.oldPage && all('article').length > 0`);
+  assert.ok(await js(`all('article').some(a => a.textContent.includes('linia 59'))`), 'a direct /s/1.html link opens page 1');
+  await js(`(() => { localStorage.removeItem('karaFeedPlace3'); sessionStorage.clear(); sessionStorage.karaBoard = 's'; window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length > 0`);
+
   // A fresh start ignores the old place and shows random posts from different boards, without end.
+  // Random mode must remain available when Promise.any is missing on an older WebView.
+  await js(`window.__originalPromiseAny = Promise.any; delete Promise.any;`);
   await js(`(() => { sessionStorage.clear(); localStorage.freshStart = '1'; window.oldPage = true; })()`);
   await send('Page.navigate', { url: `${origin}/s/` });
   await until(`!window.oldPage && all('article').length > 0`);
   assert.equal(await js(`root.querySelector('nav [aria-current]').textContent`), 'Losowe');
+  await js(`Promise.any = window.__originalPromiseAny; delete window.__originalPromiseAny;`);
   for (let i = 0; i < 4; i++) {
     const count = await js(`all('article').length`);
     await js(`(() => { const f = root.querySelector('.feed'); f.scrollTop = f.scrollHeight; })()`);
