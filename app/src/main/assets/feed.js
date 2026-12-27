@@ -895,7 +895,7 @@
       swipe = null;
       if (!done?.own) return;
       hooks.onPullHint?.('');
-      const [first, last] = [done.moves[0], done.moves.at(-1)];
+      const [first, last] = [done.moves[0], done.moves[done.moves.length - 1]];
       const still = last === first || event.timeStamp - last.time > 100; // the finger stopped before it was lifted
       const speed = still ? 0 : (first.y - last.y) / Math.max(1, last.time - first.time); // px per ms, up to the next post
       const at = el.scrollTop / cardHeight();
@@ -1275,8 +1275,19 @@
       });
       const all = Promise.allSettled(jobs);
       // The first board with posts gives the others half a second more. Slower ones land in ready, for the next call.
-      const quick = Promise.any(jobs.map(job => job.then(() => { if (!ready.length) throw new Error('brak postów'); })))
-        .then(() => new Promise(done => setTimeout(done, 500)), () => all);
+      // Use a small equivalent of Promise.any: older Android WebViews do not all implement it.
+      const firstWithPosts = new Promise((resolve, reject) => {
+        let remaining = jobs.length;
+        for (const job of jobs) {
+          job.then(() => {
+            if (ready.length) resolve();
+            else if (--remaining === 0) reject(new Error('brak postów'));
+          }, () => {
+            if (--remaining === 0) reject(new Error('brak postów'));
+          });
+        }
+      });
+      const quick = firstWithPosts.then(() => new Promise(done => setTimeout(done, 500)), () => all);
       await Promise.race([all, quick]);
       if (ready.length) return shuffle(ready.splice(0));
       const results = await all;
@@ -1368,10 +1379,11 @@
     openSheet('Zakładki', list);
   }
 
-  function showBoard(board, readyDoc, saved) {
+  function showBoard(board, readyDoc, saved, startPage = 0, startUrl = null) {
     if (!isBoardName(board)) board = RANDOM;
     // Random mode has no page of its own; /s/ is the page the app starts on.
     const base = new _URL(board === RANDOM ? '/s/' : `/${board}/`, location.href).href;
+    const start = new _URL(startUrl || base, location.href).href;
     const boardPages = new Map();
     const emptyBoards = new Set();
     const ready = [];
@@ -1382,8 +1394,8 @@
       onPull: () => showBoard(board),
       onPullHint: hint => { pullHint.hidden = !hint; pullHint.textContent = hint; },
     });
-    const state = current = { page: saved ? saved.page : -1, save, destroy: feed.destroy, abort: new _AbortController() };
-    const pages = new Map(saved && saved.pages.length ? saved.pages : [[0, base]]);
+    const state = current = { page: saved ? saved.page : startPage - 1, save, destroy: feed.destroy, abort: new _AbortController() };
+    const pages = new Map(saved && saved.pages.length ? saved.pages : [[startPage, start]]);
     const key = p => `${p.thread}|${p.id}`;
     const shown = [];
     const seen = new Set(saved?.posts.map(key));
@@ -1533,7 +1545,7 @@
           if (!shown.length) {
             try { localStorage.removeItem(SAVED); } catch {}
           }
-          location.replace(base);
+          location.replace(start);
         };
         say(error.status ? `Nie udało się wczytać postów (${error.message}).` : 'Brak połączenia z serwerem.',
           'Wczytaj ponownie', error.status ? reload : loadMore);
@@ -1653,8 +1665,11 @@
       const saved = openedBoard ? null : savedPlace();
       const storedBoard = sessionStorage.karaBoard;
       const board = openedBoard || (isBoardName(storedBoard) ? storedBoard : RANDOM);
-      const doc = !saved && !openedBoard && board === pathBoard && isIndexDoc && document.querySelector(POST) ? document.cloneNode(true) : null;
-      const shown = saved ? showBoard(saved.board, null, saved) : showBoard(board, doc);
+      const pageMatch = herePath.match(/^\/[^/]+\/(\d+)(?:\.html|\/?)$/);
+      const requestedPage = pageMatch && Number.isSafeInteger(Number(pageMatch[1])) ? Number(pageMatch[1]) : 0;
+      const hasBoardDocument = isIndexDoc || Boolean(pageMatch);
+      const doc = !saved && board === pathBoard && hasBoardDocument && document.querySelector(POST) ? document.cloneNode(true) : null;
+      const shown = saved ? showBoard(saved.board, null, saved) : showBoard(board, doc, null, requestedPage, doc ? location.href : null);
       if (!saved && deepThreadMatch) {
         openThread({ id: deepHash || deepThreadMatch[2], thread: location.href.split('#')[0] }, deepHash || deepThreadMatch[2]);
       }
