@@ -48,7 +48,7 @@ for (let n = 0; n < 12; n++) {
 const randomRequests = [];
 let failBoard = false;
 let brokenBoard = false;
-let slowBoards = false;
+let hangNext = false;
 let breakFiles = false;
 let slowFile = '';
 let offline = false;
@@ -75,7 +75,7 @@ const server = http.createServer((req, res) => {
     const [, name, page = 0] = other;
     randomRequests.push(url);
     if (brokenBoard && name === 'b') { res.writeHead(502); return res.end('<h1>502</h1>'); }
-    if (slowBoards && /^[a-c]/.test(name)) return; // never answers
+    if (hangNext) { hangNext = false; return; } // never answers
     const threads = Array.from({ length: 5 }, (_, i) => {
       const id = 100 + page * 50 + i * 10;
       return `<div class="thread">${post(id, id, text(`${name} ${page} ${i} start`))}${
@@ -96,7 +96,9 @@ const server = http.createServer((req, res) => {
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const profile = mkdtempSync(join(tmpdir(), 'kara-'));
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank']);
+const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+  ...(process.env.CI ? ['--no-sandbox'] : []), // GitHub's Ubuntu blocks Chrome's sandbox; only the made-up board is opened
+  'about:blank']);
 try {
   const debug = await new Promise((done, fail) => {
     let log = '';
@@ -109,7 +111,13 @@ try {
   let n = 0;
   const waiting = new Map();
   socket.onmessage = ({ data }) => { const m = JSON.parse(data); waiting.get(m.id)?.(m); };
-  const send = (method, params = {}) => new Promise((done, fail) => {
+  // Touches carry their own times, `after` ms apart, so a slow computer does not turn a flick into a slow drag.
+  let touchTime = 0;
+  const send = (method, { after = 16, ...params } = {}) => new Promise((done, fail) => {
+    if (method === 'Input.dispatchTouchEvent') {
+      touchTime = params.type === 'touchStart' ? Date.now() : touchTime + after;
+      params.timestamp = touchTime / 1000;
+    }
     waiting.set(++n, m => m.error ? fail(new Error(m.error.message)) : done(m.result));
     socket.send(JSON.stringify({ id: n, method, params }));
   });
@@ -228,7 +236,7 @@ try {
   await js(`(() => { window.selected = 0; document.addEventListener('selectionchange', () => { if (String(getSelection()) || getSelection().type === 'Range') window.selected++; }); })()`);
   await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: middle.x - 60, y: middle.y, id: 0 }] });
   await new Promise(done => setTimeout(done, 1200));
-  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', after: 1200, touchPoints: [] });
   await new Promise(done => setTimeout(done, 300));
   assert.equal(await js(`window.selected`), 0, 'a long press selects nothing');
   assert.deepEqual(await js(`[...new Set(all('.text, .meta, button').map(e => getComputedStyle(e).userSelect))]`), ['none']);
@@ -247,10 +255,10 @@ try {
 
   // Swipes land fast, one post at a time; a slow, short drag goes back; a swipe during the animation still counts.
   const settled = `!root.querySelector('.feed').style.scrollSnapType && root.querySelector('.feed').scrollTop % innerHeight === 0`;
-  const finger = (type, y, x = 100) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 0 }] });
+  const finger = (type, y, after) => send('Input.dispatchTouchEvent', { type, after, touchPoints: type === 'touchEnd' ? [] : [{ x: 100, y, id: 0 }] });
   const flick = async (from, to, wait = 10) => {
     await finger('touchStart', from);
-    for (let i = 1; i <= 6; i++) { await finger('touchMove', from + (to - from) * i / 6); await new Promise(done => setTimeout(done, wait)); }
+    for (let i = 1; i <= 6; i++) { await finger('touchMove', from + (to - from) * i / 6, wait); await new Promise(done => setTimeout(done, wait)); }
     await finger('touchEnd');
   };
   await js(`(() => { root.querySelector('.feed').scrollTop = 0; })()`);
@@ -285,7 +293,7 @@ try {
   await quickPull();
   await until(settled);
   await finger('touchStart', 300);
-  for (const y of [350, 420, 500]) { await finger('touchMove', y); await new Promise(done => setTimeout(done, 120)); }
+  for (const y of [350, 420, 500]) { await finger('touchMove', y, 120); await new Promise(done => setTimeout(done, 120)); }
   await finger('touchMove', 510);
   assert.equal(await js(`root.querySelector('.pill:not([hidden])')?.textContent`), 'Puść, aby odświeżyć');
   await finger('touchMove', 370);
@@ -707,22 +715,24 @@ try {
   await js(`(() => { window.oldPage = true; click('Wczytaj ponownie'); })()`);
   await until(`!window.oldPage && root.textContent.includes('HTTP 502')`);
   brokenBoard = false;
-  // Random mode shows the boards that answered and does not wait for those that never do.
-  slowBoards = true;
+  // Random mode shows the boards that answered and does not wait for one that never does.
   for (let i = 0; i < 3; i++) {
+    hangNext = true;
     await js(`click('Losowe')`);
     await until(`all('article').length > 0`, 50);
+    assert.ok(!hangNext, 'one board was left waiting');
   }
-  slowBoards = false;
   pages['/s/'] = origS;
 
   console.log('feed test passed');
 } finally {
   chrome.removeAllListeners('exit');
-  const gone = new Promise(done => chrome.on('exit', done));
-  chrome.kill();
-  await gone;
+  if (chrome.exitCode === null && chrome.signalCode === null) { // a Chrome that never started sends no second exit event
+    const gone = new Promise(done => chrome.on('exit', done));
+    chrome.kill();
+    await gone;
+  }
   server.close();
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  try { rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); } catch { /* a Chrome helper still writes there; it is only a temporary folder */ }
 }
 process.exit(0); // a Chrome helper can keep the error pipe open
