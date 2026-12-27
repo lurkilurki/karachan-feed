@@ -50,9 +50,12 @@ let failBoard = false;
 let brokenBoard = false;
 let slowBoards = false;
 let breakFiles = false;
+let slowFile = '';
+let offline = false;
 const refused = [];
 const wrap = body => `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${body}${siteScript}</body></html>`;
 const server = http.createServer((req, res) => {
+  if (offline) return req.socket.destroy();
   if (req.url.startsWith('/s/src/')) {
     if (req.url.endsWith('/thumb/a.webm.png')) { res.writeHead(404); return res.end(); } // the board's first file is deleted
     const cookie = req.headers.cookie || '';
@@ -61,6 +64,7 @@ const server = http.createServer((req, res) => {
     if (ok && breakFiles && !req.url.includes('thumb')) { res.writeHead(500); return res.end(); }
     const image = ok && !req.url.endsWith('.webm');
     res.writeHead(ok ? (image ? 200 : 404) : 403, { 'content-type': image ? 'image/png' : 'text/plain', 'cache-control': 'no-store' });
+    if (slowFile && req.url.endsWith(`/${slowFile}`)) return void setTimeout(() => res.end(tinyPng), 5000);
     return res.end(image ? tinyPng : '');
   }
   const url = decodeURIComponent(req.url);
@@ -134,11 +138,13 @@ try {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!localStorage.freshStart) sessionStorage.karaBoard ??= 's';
     localStorage.karaMuted = '1';
     window.saved = { data: '' };
+    window.gallery = []; window.begun = [];
     window.KaraSaver = {
-      begin: (t, name) => { saved.name = name; return 1; }, append: (t, id, b64) => { saved.data += atob(b64); return true; },
-      finish: (t, id, ok) => { saved.ok = ok; return ok; } };
+      exists: (t, name) => gallery.includes(name),
+      begin: (t, name) => { saved.name = name; begun.push(name); return 1; }, append: (t, id, b64) => { saved.data += atob(b64); return true; },
+      finish: (t, id, ok) => { saved.ok = ok; if (ok) gallery.push(saved.name); return ok; } };
     window.hostCalls = [];
-    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'copy', 'share'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
+    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'copy', 'share', 'openLinkSettings'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
     window.KaraTheme = { getTheme: () => localStorage.testTheme || 'nieznany', setTheme: (...args) => { window.theme = args; } };
     ${testJs}\n${testJs}` });
   await send('Page.navigate', { url: `${origin}/s/` });
@@ -268,9 +274,28 @@ try {
   await until(settled);
   assert.equal(await js(at), 3, 'a long swipe moves by one post');
   await js(`(() => { root.querySelector('.feed').scrollTop = 0; })()`);
-  await flick(400, 600);
+  const quickPull = async () => { await finger('touchStart', 400); await finger('touchMove', 500); await finger('touchMove', 600); await finger('touchEnd'); };
+  await quickPull();
   await until(settled);
   assert.equal(await js(at), 0, 'the first post stays');
+  assert.ok(!(await js(`hostCalls.some(c => c[0] === 'haptic')`)), 'scrolling does not vibrate');
+  assert.ok(!(await js(`root.textContent.includes('Na górę')`)), 'nothing on screen jumps to the top');
+
+  // Pulling the first post down reloads the board; a quick flick, or pulling back up before letting go, does not.
+  await js(`(() => { window.oldCard = all('article')[0]; })()`);
+  await quickPull();
+  await until(settled);
+  await finger('touchStart', 300);
+  for (const y of [350, 420, 500]) { await finger('touchMove', y); await new Promise(done => setTimeout(done, 120)); }
+  await finger('touchMove', 510);
+  assert.equal(await js(`root.querySelector('.pill:not([hidden])')?.textContent`), 'Puść, aby odświeżyć');
+  await finger('touchMove', 370);
+  await finger('touchEnd');
+  await until(settled);
+  assert.ok(await js(`oldCard.isConnected && root.querySelector('.pill').hidden`), 'the pull was called off');
+  await flick(300, 600, 60);
+  await until(`!oldCard.isConnected && all('article').length >= 3`);
+  assert.equal(await js(at), 0);
 
   // A quote from another thread opens that thread, from the feed and from inside a thread.
   await js(`all('article')[0].querySelector('.ref').click()`);
@@ -299,7 +324,7 @@ try {
   // Saving hands over the exact bytes of the file on screen.
   // The page swaps the bridge and its methods for its own, to steal the save token.
   await js(`(() => { const steal = () => { window.stolen = true; return 1; };
-    const fake = { begin: steal, append: steal, finish: steal }; Object.assign(KaraSaver, fake); window.KaraSaver = fake; })()`);
+    const fake = { begin: steal, append: steal, finish: steal, exists: steal }; Object.assign(KaraSaver, fake); window.KaraSaver = fake; })()`);
   await js(`click('Zapisz')`);
   await new Promise(done => setTimeout(done, 300));
   assert.equal(await js(`saved.name ?? null`), null, 'a script cannot press the save button');
@@ -330,9 +355,9 @@ try {
   await tap(textCard, 'Link');
   await until(`hostCalls.some(c => c[0] === 'share')`);
   assert.match(await js(`hostCalls.find(c => c[0] === 'share')[1]`), /\/s\/res\/\d+\.html#p\d+/);
-  // Sound is always on, even if an earlier version stored it as off, and there is no button for it or for copying.
-  assert.ok(await js(`all('video').length > 0 && all('video').every(v => v.muted)`), 'a remembered mute stays muted');
-  assert.ok(await js(`all('[aria-label="Dźwięk"]').length > 0`));
+  // Sound is always on, even if an earlier version stored it as off, and there is no button for it.
+  assert.ok(await js(`all('video').length > 0 && all('video').every(v => !v.muted)`), 'an old stored mute is ignored');
+  assert.ok(!(await js(`all('button').some(b => b.ariaLabel === 'Dźwięk')`)));
   assert.ok(await js(`all('button').some(b => b.textContent === 'Kopiuj')`), 'post text can be copied');
   await js(`all('article')[1].scrollIntoView()`);
 
@@ -365,7 +390,7 @@ try {
   await js(`(() => { window.played = []; HTMLMediaElement.prototype.play = function () { played.push(this.dataset.src); return Promise.resolve(); };
     all('article')[2].scrollIntoView(); })()`);
   await until(`played.length > 0`);
-  assert.ok(await js(`all('video').every(v => v.muted)`), 'sound stays muted until the button is used');
+  assert.ok(await js(`all('video').every(v => !v.muted)`), 'films play with sound');
   await js(`all('article')[2].querySelector('.open').click()`);
   await until(`all('.row').length === 3`);
   await js(`all('.thumb').at(-1).click()`);
@@ -589,6 +614,49 @@ try {
   const duringScroll = await js(`all('article').find(a => a.querySelector('.media.many')).querySelector('.media.many').scrollLeft`);
   assert.equal(duringScroll, beforeScroll, 'pinch zoom on slide 2 must not reset scrollLeft');
   await touch('touchEnd');
+
+  // Saving all files keeps the button off until the last one is done. A file still in the gallery is skipped; a deleted one saves again.
+  const many = await js(`all('article').findIndex(a => a.querySelector('.media.many'))`);
+  const allButton = `[...all('article')[${many}].querySelectorAll('.rail button')][1]`;
+  await js(`(() => { gallery.length = begun.length = 0; })()`);
+  slowFile = 'multi2.png';
+  await tap(many, 'Wszystkie');
+  await until(`gallery.join() === 'multi1.png'`);
+  await pause(3000);
+  assert.ok(await js(`${allButton}.disabled`), 'the button stays off while the second file downloads');
+  await until(`gallery.length === 2 && ${allButton}.textContent.includes('Wszystkie') && !${allButton}.disabled`);
+  slowFile = '';
+  await js(`gallery.shift()`);
+  await tap(many, 'Wszystkie');
+  await until(`gallery.length === 2 && !${allButton}.disabled`);
+  assert.deepEqual(await js(`begun`), ['multi1.png', 'multi2.png', 'multi1.png']);
+
+  // Without a connection a board shows only its own cached posts, through the current filter, and a retry repeats none.
+  await js(`(() => { window.oldCard = all('article')[0]; click('Odśwież'); })()`);
+  await until(`!oldCard.isConnected && all('article').length >= 4`);
+  await pause(800);
+  const ids = `all('article .text').map(t => t.textContent)`;
+  offline = true;
+  await js(`click('Odśwież')`);
+  await until(`root.textContent.includes('Pokazuję ostatnio zapisane') && all('article').length > 0`);
+  offline = false;
+  await js(`click('Spróbuj ponownie')`);
+  await until(`!root.textContent.includes('Pokazuję ostatnio zapisane')`);
+  await pause(800);
+  const back = await js(ids);
+  assert.equal(new Set(back).size, back.length, 'no post twice after the connection returns');
+  offline = true;
+  await js(`click('Widok')`);
+  await js(`click('Tekst')`);
+  await until(`all('.layer').length === 0 && root.textContent.includes('Pokazuję ostatnio zapisane')`);
+  assert.equal(await js(`all('article .media').length`), 0, 'the filter holds for cached posts');
+  await js(`click('/*/')`);
+  await until(`root.textContent.includes('Brak połączenia z serwerem')`);
+  assert.equal(await js(`all('article').length`), 0, 'posts of another board are not shown');
+  offline = false;
+  await js(`(() => { sessionStorage.karaBoard = 's'; localStorage.removeItem('karaFilter'); window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length > 0`);
 
   // 5. A long board of posts with two files each: only pictures near the screen load, each with its thumbnail behind it.
   const pair = id => post(id, id, file(`${id}a.png`) + file(`${id}b.png`) + text(`para ${id}`));

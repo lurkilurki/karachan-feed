@@ -13,6 +13,7 @@
   const bridge = window.KaraSaver;
   const _saver = bridge && {
     begin: bridge.begin.bind(bridge), append: bridge.append.bind(bridge), finish: bridge.finish.bind(bridge),
+    exists: bridge.exists.bind(bridge),
   };
   const _theme = window.KaraTheme;
   const hostBridge = window.KaraHost;
@@ -21,6 +22,7 @@
     haptic: hostBridge.haptic.bind(hostBridge),
     copy: typeof hostBridge.copy === 'function' ? hostBridge.copy.bind(hostBridge) : null,
     share: hostBridge.share.bind(hostBridge),
+    openLinkSettings: hostBridge.openLinkSettings.bind(hostBridge),
   };
 
   const SAVE_TOKEN = '@SAVE_TOKEN@';
@@ -55,18 +57,16 @@
   // The same names are in MainActivity.kt, which remembers the choice.
   const THEMES = { stars: 'Stars', drive: 'Drive', dark_roach: 'Dark Roach' };
   const RANDOM = 'losowe'; // not a board: random thread-starting posts from every board
-  const NSFW = new Set(['g', 's']);
   const canSave = Boolean(_saver && hostReady);
-  let soundOn = true;
-  let nsfwOn = false;
   let hideSeen = false;
   let feedFilter = 'all';
-  try { if (localStorage.karaMuted === '1') soundOn = false; } catch { /* storage off */ }
-  try { nsfwOn = localStorage.karaNsfw === '1'; } catch { /* storage off */ }
   try { hideSeen = localStorage.karaHideSeen === '1'; } catch { /* storage off */ }
   try {
     if (['all', 'image', 'video', 'text'].includes(localStorage.karaFilter)) feedFilter = localStorage.karaFilter;
   } catch { /* storage off */ }
+
+  // 2.6 kept a list of saved files here, where the site's scripts could read it.
+  try { localStorage.removeItem('karaSavedUrls'); } catch { /* storage off */ }
 
   const safeDecode = value => {
     try { return _decode(value); } catch { return value; }
@@ -317,7 +317,6 @@
     .row.target { background: var(--mark); }
     .posts h3 { padding: 18px 16px 4px; color: var(--dim); font-size: 14px; }
     .board { display: block; width: 100%; padding: 0 16px; text-align: left; font-weight: 400; }
-    .toggle { display: block; width: 100%; padding: 0 16px; text-align: left; color: var(--dim); font-weight: 400; }
     .board[hidden] { display: none; }
     .board b { display: inline-block; min-width: 64px; }
     .swatch { display: inline-block; width: 28px; height: 28px; margin-right: 16px; border: 2px solid var(--ref); border-radius: 50%; background: var(--bg); vertical-align: middle; }
@@ -339,7 +338,7 @@
              padding: 4px 8px; border-radius: 12px; background: var(--chip); }
     .scrub input { flex: 1; min-width: 0; min-height: 32px; accent-color: var(--ref); }
     .scrub span, .scrub button { min-width: 0; min-height: 32px; padding: 0; color: var(--fg); font-size: 12px; }
-    .pill { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 4; min-height: 36px; padding: 0 14px;
+    .pill { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 8px 14px; pointer-events: none;
             border-radius: 999px; background: var(--accent); color: var(--on-accent); }
     .pill[hidden] { display: none; }
   `);
@@ -374,7 +373,6 @@
     const top = layers[layers.length - 1];
     if (document.hidden || top?.classList.contains('shade')) return;
     (top || root).querySelector('.feed')?.querySelectorAll('video[data-visible="1"]:not([data-held="1"])').forEach(v => {
-      v.muted = !soundOn;
       if (!v.getAttribute('src') && v.dataset.src) v.src = v.dataset.src;
       v.play().catch(() => {});
     });
@@ -521,17 +519,6 @@
     const label = (icon, text) => {
       if (el.isConnected) replace(el, make('b', {}, icon), text);
     };
-    if (!canSave) {
-      label('⚠️', 'Zapis wyłączony');
-      return;
-    }
-    if (savedUrls.has(url)) {
-      label('✅', 'Już jest');
-      try { _host.toast(SAVE_TOKEN, 'Ten plik jest już w galerii'); } catch { /* bridge gone */ }
-      setTimeout(() => { if (el.isConnected) { el.disabled = false; label('⬇️', 'Zapisz'); } }, 1600);
-      return;
-    }
-    el.disabled = true;
     label('⏳', '0%');
     let id = -1;
     const stop = new _AbortController();
@@ -543,6 +530,12 @@
     try {
       const targetUrl = safeUrl(url);
       if (!_saver || !isHttpUrl(targetUrl) || !isSameOrigin(targetUrl)) throw new Error('niedozwolony URL');
+      const filename = safeDecode(targetUrl.pathname).split('/').pop() || '';
+      if (_saver.exists(SAVE_TOKEN, filename)) {
+        label('✅', 'Już jest');
+        try { _host.toast(SAVE_TOKEN, 'Ten plik jest już w galerii'); } catch { /* bridge gone */ }
+        return true;
+      }
       alive();
       const response = await _fetch(targetUrl.href, { signal: stop.signal });
       const contentType = (response.headers.get('content-type') || '').trim();
@@ -551,7 +544,6 @@
         throw new Error(`HTTP ${response.status}`);
       }
       const total = Number(response.headers.get('content-length')) || 0;
-      const filename = safeDecode(targetUrl.pathname).split('/').pop() || '';
       id = _saver.begin(SAVE_TOKEN, filename);
       if (id < 0) throw new Error('nie można utworzyć pliku');
       const reader = response.body.getReader();
@@ -575,22 +567,31 @@
       id = -1;
       if (!_saver.finish(SAVE_TOKEN, opened, true)) throw new Error('błąd zapisu');
       label('✅', 'Zapisano');
-      rememberSaved(url);
       buzz();
       if (hostReady) {
         try { _host.toast(SAVE_TOKEN, 'Zapisano w galerii'); } catch { /* bridge gone */ }
       }
+      return true;
     } catch {
       stop.abort(); // the rest of the file is not needed
       if (id >= 0) _saver.finish(SAVE_TOKEN, id, false);
       label('⚠️', 'Nie zapisano');
+      return false;
     } finally {
       clearTimeout(stalled);
     }
+  }
+
+  // The button stays off until every file is done, so a second tap cannot save them twice.
+  async function saveFiles(urls, el, name) {
+    if (el.disabled) return;
+    el.disabled = true;
+    let failed = 0;
+    for (const url of urls) if (!await saveFile(url, el)) failed++;
+    if (failed && urls.length > 1) replace(el, make('b', {}, '⚠️'), `Błędy: ${failed}`);
     setTimeout(() => {
-      if (!el.isConnected) return;
       el.disabled = false;
-      label('⬇️', 'Zapisz');
+      replace(el, make('b', {}, '⬇️'), name);
     }, 2500);
   }
 
@@ -622,16 +623,6 @@
     return post.id ? `${base}#p${post.id}` : base;
   }
 
-  const SAVED_FILES = 'karaSavedUrls';
-  let savedUrls = new Set();
-  try { savedUrls = new Set(JSON.parse(localStorage.getItem(SAVED_FILES)) || []); } catch { /* storage off */ }
-  function rememberSaved(url) {
-    savedUrls.add(url);
-    const list = [...savedUrls].slice(-400);
-    savedUrls = new Set(list);
-    try { localStorage.setItem(SAVED_FILES, JSON.stringify(list)); } catch { /* storage off */ }
-  }
-
   function slide(url, thumb) {
     const isVideo = isVideoUrl(url);
     const el = isVideo
@@ -640,7 +631,6 @@
     el.dataset.src = url;
     if (thumb) el.dataset.thumb = thumb;
     if (isVideo) {
-      el.muted = !soundOn;
       if ('disablePictureInPicture' in el) el.disablePictureInPicture = true;
       el.onclick = () => {
         el.dataset.held = el.paused ? '' : '1'; // paused by hand: playVisible leaves it alone until it is swiped away
@@ -773,16 +763,11 @@
       zoomResets.push(pinchZoom(el, () => strip.children[index()]));
       const save = make('button', {}, make('b', {}, canSave ? '⬇️' : '⚠️'), canSave ? 'Zapisz' : 'Zapis wyłączony');
       if (!canSave) save.disabled = true;
-      else save.addEventListener('click', event => { if (event.isTrusted) saveFile([...post.files.keys()][index()], save); });
+      else save.addEventListener('click', event => { if (event.isTrusted) saveFiles([[...post.files.keys()][index()]], save, 'Zapisz'); });
       rail.append(save);
       if (canSave && post.files.size > 1) {
         const all = make('button', {}, make('b', {}, '⬇️'), 'Wszystkie');
-        all.addEventListener('click', async event => {
-          if (!event.isTrusted || all.disabled) return;
-          all.disabled = true;
-          for (const url of post.files.keys()) await saveFile(url, all);
-          all.disabled = false;
-        });
+        all.addEventListener('click', event => { if (event.isTrusted) saveFiles([...post.files.keys()], all, 'Wszystkie'); });
         rail.append(all);
       }
       if (post.files.size > 1) {
@@ -851,7 +836,10 @@
     const cardHeight = () => el.firstElementChild?.getBoundingClientRect().height || el.clientHeight;
     let glideFrame = 0;
     let glideTo = 0;
-    let swipe = null; // the finger on the screen: { x, y, top, start, own, moves }
+    let swipe = null; // the finger on the screen: { x, y, time, top, start, own, moves }
+    // Pulling the first post down reloads. A quick flick does not, so racing back to the top cannot lose the feed.
+    const pulled = (move, y) => (hooks.onPull && move.own && move.start === 0 && move.top < 2 ? y - move.y : 0);
+    const pullReady = (move, y, now) => pulled(move, y) > 100 && now - move.time > 300;
     const stopGlide = () => {
       cancelAnimationFrame(glideFrame);
       glideFrame = 0;
@@ -869,7 +857,6 @@
         else {
           glideFrame = 0;
           el.style.scrollSnapType = '';
-          if (index !== Math.round(from / (cardHeight() || 1))) buzz();
         }
       };
       glideFrame = requestAnimationFrame(step);
@@ -890,10 +877,11 @@
           el.style.scrollSnapType = '';
         }
         swipe = null;
+        hooks.onPullHint?.('');
         return;
       }
       const { clientX: x, clientY: y } = event.touches[0];
-      swipe = { x, y, top: 0, start: 0, own: false, moves: [] };
+      swipe = { x, y, time: event.timeStamp, top: 0, start: 0, own: false, moves: [] };
     }, { passive: true });
     el.addEventListener('touchmove', event => {
       if (!swipe || event.touches.length !== 1) return;
@@ -914,12 +902,14 @@
       }
       if (event.cancelable) event.preventDefault();
       el.scrollTop = swipe.top + swipe.y - y;
+      hooks.onPullHint?.(pullReady(swipe, y, event.timeStamp) ? 'Puść, aby odświeżyć' : pulled(swipe, y) > 20 ? 'Pociągnij, aby odświeżyć' : '');
       swipe.moves = [...swipe.moves.filter(move => event.timeStamp - move.time < 100), { time: event.timeStamp, y }];
     }, { passive: false });
     const release = event => {
       const done = swipe;
       swipe = null;
       if (!done?.own) return;
+      hooks.onPullHint?.('');
       const [first, last] = [done.moves[0], done.moves.at(-1)];
       const still = last === first || event.timeStamp - last.time > 100; // the finger stopped before it was lifted
       const speed = still ? 0 : (first.y - last.y) / Math.max(1, last.time - first.time); // px per ms, up to the next post
@@ -928,16 +918,10 @@
       const forward = Math.sign(speed);
       // A flick back towards where the finger started only undoes the drag.
       const wanted = !flick ? Math.round(at) : done.start + (forward === Math.sign(done.y - last.y) ? forward : 0);
-      // A long pull down on the first post reloads. A quick flick still just stays put.
-      if (hooks.onPull && event.type === 'touchend' && done.start === 0 && last && last !== first) {
-        const pulled = last.y - done.y;
-        const held = last.time - first.time;
-        if (pulled > 160 && held > 320) {
-          el.scrollTop = 0;
-          el.style.scrollSnapType = '';
-          hooks.onPull();
-          return;
-        }
+      if (event.type === 'touchend' && pullReady(done, last.y, event.timeStamp)) {
+        el.style.scrollSnapType = '';
+        hooks.onPull();
+        return;
       }
       // One swipe moves by one post at most.
       glide(Math.max(0, done.start - 1, Math.min(wanted, done.start + 1, el.children.length - 1)));
@@ -1007,7 +991,7 @@
         unloadMedia(v);
       });
     };
-    return { el, add, destroy, goTo: glide };
+    return { el, add, destroy };
   }
 
   // ---------- Thread panel and full-screen thread media ----------
@@ -1240,13 +1224,12 @@
     } catch { return null; }
   }
 
-  function readFeedCache() {
+  function readFeedCache(board) {
     try {
       const saved = JSON.parse(localStorage.getItem('karaFeedCache'));
-      if (!saved || !Array.isArray(saved.posts)) return null;
-      const posts = saved.posts.map(sanitizeSavedPost).filter(Boolean);
-      return posts.length ? { posts } : null;
-    } catch { return null; }
+      if (saved?.board !== board || !Array.isArray(saved.posts)) return [];
+      return saved.posts.map(sanitizeSavedPost).filter(Boolean);
+    } catch { return []; }
   }
 
   let current;
@@ -1273,7 +1256,7 @@
     if (ready.length) return shuffle(ready.splice(0));
     let failure = null;
     for (let round = 0; round < 4 && !signal.aborted; round++) {
-      const pool = BOARDS.filter(b => b !== '*' && !emptyBoards.has(b) && (nsfwOn || !NSFW.has(b)));
+      const pool = BOARDS.filter(b => b !== '*' && !emptyBoards.has(b));
       if (!pool.length) break;
       const boards = shuffle(pool).slice(0, 3);
       const jobs = boards.map(async board => {
@@ -1375,14 +1358,7 @@
         heading.hidden = Boolean(q) && !any;
       }
     });
-    list.append(find);
-    list.append(button(nsfwOn ? 'Losowe: z pornografią' : 'Losowe: bez pornografii', () => {
-      nsfwOn = !nsfwOn;
-      try { localStorage.karaNsfw = nsfwOn ? '1' : '0'; } catch { /* storage off */ }
-      if (board === RANDOM) goBack(() => showBoard(RANDOM));
-      else goBack(() => openBoardList(board));
-    }, 'toggle'));
-    list.append(row(RANDOM, '🎲', 'Losowe posty ze wszystkich działów'));
+    list.append(find, row(RANDOM, '🎲', 'Losowe posty ze wszystkich działów'));
     for (const [group, boards] of Object.entries(GROUPS)) {
       list.append(make('h3', {}, group), ...Object.entries(boards).map(([name, title]) => row(name, `/${name}/`, title)));
     }
@@ -1404,7 +1380,10 @@
         hideSeen = !hideSeen;
         try { localStorage.karaHideSeen = hideSeen ? '1' : '0'; } catch { /* storage off */ }
         goBack(() => showBoard(board));
-      }, 'board')));
+      }, 'board'),
+      hostReady ? button('Otwieraj linki karachan.org w tej aplikacji…', event => {
+        if (event.isTrusted) _host.openLinkSettings(SAVE_TOKEN);
+      }, 'board') : ''));
   }
 
   function openBooks() {
@@ -1430,7 +1409,11 @@
     const ready = [];
     current?.abort.abort();
     current?.destroy();
-    const feed = makeFeed({ onPull: () => showBoard(board) });
+    const pullHint = make('div', { className: 'pill', hidden: true });
+    const feed = makeFeed({
+      onPull: () => showBoard(board),
+      onPullHint: hint => { pullHint.hidden = !hint; pullHint.textContent = hint; },
+    });
     const state = current = { page: saved ? saved.page : -1, save, destroy: feed.destroy, abort: new _AbortController() };
     const pages = new Map(saved && saved.pages.length ? saved.pages : [[0, base]]);
     const key = p => `${p.thread}|${p.id}`;
@@ -1486,6 +1469,14 @@
       if (!observerPaused) more.observe(status);
     }
 
+    const passes = p => {
+      if (feedFilter === 'image') return [...p.files.keys()].some(u => !isVideoUrl(u));
+      if (feedFilter === 'video') return [...p.files.keys()].some(isVideoUrl);
+      if (feedFilter === 'text') return p.files.size === 0;
+      return true;
+    };
+    const unseen = posts => posts.filter(p => passes(p) && !seen.has(key(p)) && seen.add(key(p)));
+
     async function loadMore() {
       if (loading || current !== state) return;
       if (observerPaused) {
@@ -1495,13 +1486,6 @@
       loading = true;
       replace(status, message('Wczytywanie…'));
       try {
-        const passes = p => {
-          if (feedFilter === 'image') return [...p.files.keys()].some(u => !isVideoUrl(u));
-          if (feedFilter === 'video') return [...p.files.keys()].some(isVideoUrl);
-          if (feedFilter === 'text') return p.files.size === 0;
-          return true;
-        };
-        const unseen = posts => posts.filter(p => passes(p) && !seen.has(key(p)) && seen.add(key(p)));
         let added = 0;
         let repeats = 0;
         let emptyPages = 0;
@@ -1567,9 +1551,9 @@
           return;
         }
         if (!error.status && !shown.length) {
-          const cached = readFeedCache();
-          if (cached?.posts.length) {
-            addPosts(cached.posts);
+          const cached = unseen(readFeedCache(board));
+          if (cached.length) {
+            addPosts(cached);
             say('Brak połączenia. Pokazuję ostatnio zapisane posty.', 'Spróbuj ponownie', loadMore);
             return;
           }
@@ -1598,25 +1582,14 @@
       if (name === board) el.setAttribute('aria-current', 'page');
       return el;
     };
-    const soundBtn = Object.assign(button(soundOn ? '🔊' : '🔇', event => {
-      if (!event.isTrusted) return;
-      soundOn = !soundOn;
-      try { localStorage.karaMuted = soundOn ? '0' : '1'; } catch { /* storage off */ }
-      root.querySelectorAll('video').forEach(v => { v.muted = !soundOn; });
-      soundBtn.textContent = soundOn ? '🔊' : '🔇';
-    }), { ariaLabel: 'Dźwięk' });
-    const pill = button('Na górę', () => feed.goTo(0), 'pill');
-    pill.hidden = true;
-    feed.el.addEventListener('scroll', () => { pill.hidden = feed.el.scrollTop < 40; }, { passive: true });
     feed.el.append(status);
     replace(root, feed.el, make('nav', {},
       tab(RANDOM, 'Losowe'), tab('*', '/*/'), tab('s', '/s/'),
       tabs.includes(board) ? button('Działy ▾', () => openBoardList(board)) : tab(board, `/${board}/ ▾`, () => openBoardList(board)),
       Object.assign(button('↻', () => showBoard(board)), { ariaLabel: 'Odśwież' }),
-      soundBtn,
       button('Widok', () => openView(board)),
       button('Zakładki', openBooks),
-      Object.assign(button('🎨', openThemes), { ariaLabel: 'Motyw' })), pill);
+      Object.assign(button('🎨', openThemes), { ariaLabel: 'Motyw' })), pullHint);
     let settle;
     feed.el.onscroll = () => { clearTimeout(settle); settle = setTimeout(save, 500); };
     if (!saved) return loadMore();

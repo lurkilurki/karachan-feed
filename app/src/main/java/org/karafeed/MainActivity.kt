@@ -15,6 +15,7 @@ import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsets
@@ -350,6 +351,25 @@ class MainActivity : Activity() {
                 val clipboard = getSystemService(ClipboardManager::class.java) ?: return@runOnUiThread
                 clipboard.setPrimaryClip(ClipData.newPlainText("karachan", clean))
                 Toast.makeText(this@MainActivity, "Skopiowano", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        /** Android 12+ sends site links to the browser until the user allows them here; only the site's owner could verify them. */
+        @JavascriptInterface
+        fun openLinkSettings(token: String) {
+            if (!valid(token)) return
+            val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
+            } else {
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                try {
+                    startActivity(Intent(action, Uri.parse("package:$packageName")))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(this@MainActivity, "Brak tego ekranu w ustawieniach telefonu", Toast.LENGTH_SHORT).show()
+                }
             }
         }
 

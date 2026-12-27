@@ -100,6 +100,29 @@ class MediaSaver(context: Context, initialToken: String) {
         type.startsWith("${item.kind}/") && matchesMagic(ext, item.header, item.headerLen)
     }
 
+    /** Whether this app's album still holds the file; deleted and binned files do not count. */
+    @JavascriptInterface
+    fun exists(token: String, name: String): Boolean {
+        if (!validToken(token)) return false
+        val (safeName, ext) = sanitizeFileName(name) ?: return false
+        val (collection, folder) = if (MIME_ALLOWLIST.getValue(ext).startsWith("image/")) {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/KaraFeed/"
+        } else {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/KaraFeed/"
+        }
+        return try {
+            resolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+                arrayOf(safeName, folder),
+                null,
+            )?.use { it.count > 0 } ?: false
+        } catch (_: Exception) {
+            false // saving a second copy beats refusing to save
+        }
+    }
+
     @JavascriptInterface
     fun begin(token: String, name: String): Int {
         if (!validToken(token)) return -1
