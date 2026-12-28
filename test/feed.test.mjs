@@ -11,7 +11,7 @@ const shots = process.argv[2];
 const feedJs = readFileSync(new URL('../app/src/main/assets/feed.js', import.meta.url), 'utf8');
 // Android writes whether it is coming back into the script; here the page's storage stands in for it.
 const testJs = feedJs.replace(`'@RETURNING@'`, `(localStorage.testReturning || 'false')`)
-  .replace(`'@SAVE_TOKEN@'`, `'token'`);
+  .replace(`'@SAVE_TOKEN@'`, `(localStorage.testNoToken ? '' : 'token')`);
 // Minimal valid 1x1 PNG so magic-byte and MIME checks see a real raster image.
 const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const file = name => `<div class="file"><a href="/s/src/${name}">${name}</a><a class="fileThumb" href="/s/src/${name}"><img src="/s/src/thumb/${name}.png"></a></div>`;
@@ -164,7 +164,7 @@ try {
       begin: (t, name) => { saved.name = name; begun.push(name); return 1; }, append: (t, id, b64) => { saved.data += atob(b64); return true; },
       finish: (t, id, ok) => { saved.ok = ok; if (ok) gallery.push(saved.name); return ok; } };
     window.hostCalls = [];
-    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'copy', 'share', 'openLinkSettings'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
+    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'share', 'openLinkSettings', 'checkUpdates'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
     ${testJs}\n${testJs}` });
   await send('Page.navigate', { url: `${origin}/s/` });
 
@@ -557,7 +557,7 @@ try {
   await until(`all('article')[1].dataset.fav === '1' && root.textContent.includes('Dodano do ulubionych')`);
   await restart('/s/', `sessionStorage.karaBoard = 's'`);
   assert.deepEqual(await js(`all('article').slice(0, 3).map(a => a.dataset.fav === '1')`), [false, true, false]);
-  await js(`click('Zakładki')`);
+  await js(`click('Ulubione')`);
   await until(`all('.layer .fav-card').length === 1`);
   await new Promise(done => setTimeout(done, 350));
   await shot('26-ulubione-v222.png');
@@ -566,7 +566,7 @@ try {
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
   // Long-press inside Ulubione reveals inline delete confirmation without opening the thread.
-  await js(`click('Zakładki')`);
+  await js(`click('Ulubione')`);
   await until(`all('.layer .fav-card').length === 1`);
   await new Promise(done => setTimeout(done, 350));
   await js(`all('.layer .fav-main')[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
@@ -578,18 +578,27 @@ try {
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
   // Long-pressing a feed card (480ms hold) opens its thread.
-  const holdPt = await js(`(() => { const r = all('article')[1].getBoundingClientRect(); return { x: r.x + r.width * 0.35, y: r.y + r.height * 0.3 }; })()`);
+  const holdPt = await js(`(() => { const r = all('article')[1].getBoundingClientRect(); return { x: r.x + r.width * 0.35, y: r.y + 80 }; })()`); // later the empty space above the panel, where a click closes it
   await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: holdPt.x, y: holdPt.y, id: 0 }] });
   await new Promise(done => setTimeout(done, 580));
   await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], after: 580 });
   await until(`all('.layer').length === 1 && all('.row').length === 3`);
+  await pause(400);
+  assert.equal(await js(`all('.layer').length`), 1, 'the click of the release does not close the panel it opened');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  // The first tap on a button of that card works; the hold must not swallow it.
+  const openPt = await js(`(() => { const r = all('article')[1].querySelector('.rail .open').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...openPt, id: 0 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await until(`all('.layer').length === 1`, 20);
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
 
   // Every filter shows only its own kind of post.
   const kinds = `all('article').map(a => a.querySelector('.slide video') ? 'video' : a.querySelector('.slide img:not(.slide-bg)') ? 'image' : 'text').join()`;
   for (const [label, expected] of [['Obrazki', 'image,image'], ['Wideo', 'video'], ['Tekst', 'text'], ['Wszystko', 'image,text,video,image']]) {
-    await js(`click('Widok')`);
+    await js(`click('Ustawienia')`);
     await until(`all('.layer').length === 1`);
     await js(`click('${label}')`);
     await js(`click('Zamknij')`);
@@ -597,7 +606,7 @@ try {
   }
 
   // Hiding seen posts leaves out those that were on the screen, and only those.
-  const toggleSeen = async () => { await js(`click('Widok')`); await until(`all('.layer').length === 1`); await js(`click('Ukryj obejrzane')`); await js(`click('Zamknij')`); await until(`all('.layer').length === 0`); };
+  const toggleSeen = async () => { await js(`click('Ustawienia')`); await until(`all('.layer').length === 1`); await js(`click('Ukryj obejrzane')`); await js(`click('Zamknij')`); await until(`all('.layer').length === 0`); };
   await toggleSeen();
   await until(`${kinds} === 'image,text,video,image'`);
   await js(`all('article')[1].scrollIntoView()`);
@@ -814,7 +823,7 @@ try {
   const back = await js(ids);
   assert.equal(new Set(back).size, back.length, 'no post twice after the connection returns');
   offline = true;
-  await js(`click('Widok')`);
+  await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
   await js(`click('Tekst')`);
   await js(`click('Zamknij')`);
@@ -921,10 +930,33 @@ try {
     await until(`all('article').length > 0`, 50);
     assert.ok(!hangNext, 'one board was left waiting');
   }
+  // The deck by itself: posts already waiting are not held back by a slow board, and no page is asked for twice at once.
+  {
+    const deckCode = feedJs.slice(feedJs.indexOf('function pagerLinks('), feedJs.indexOf('function openSheet('));
+    const asked = [];
+    let release;
+    const slow = new Promise(done => { release = done; });
+    const op = (board, id) => ({ board, id, op: true, thread: `https://k/${board}/res/${id}.html`, files: new Map() });
+    const makeDeck = (boards, fetchDoc, boardBuffer) => new Function('BOARDS', 'isBlockedBoard', 'fetchDoc', 'parsePosts', 'shuffle', 'mediaKey', '_URL', 'location', 'safeUrl', 'POST',
+      `${deckCode}; return createRandomDeck;`)(boards, () => false, fetchDoc, doc => doc.posts, list => list, url => url, URL, { href: 'https://k/s/' }, () => null, '.post')(
+      { passes: () => true, isDuplicate: () => false, markShown() {}, signal: { aborted: false }, filterActive: false, boardBuffer });
+    const fetchDoc = async url => {
+      asked.push(url);
+      if (url.includes('/slow/')) await slow;
+      return { posts: url.includes('/slow/') ? [op('slow', '9')] : [], querySelectorAll: () => [] };
+    };
+    const deck = makeDeck(['full', 'empty', 'slow'], fetchDoc, new Map([['full', [op('full', '1'), op('full', '2')]]]));
+    const first = await Promise.race([deck.next(), pause(2000)]);
+    assert.equal(first?.length, 2, 'waiting posts are handed out without waiting for the slow board');
+    const second = deck.next();
+    setTimeout(release, 300);
+    assert.deepEqual((await second).map(p => p.id), ['9'], 'the slow board is used once it answers');
+    assert.equal(asked.filter(url => url.includes('/slow/')).length, 1, 'and is asked only once');
+  }
 
   // --- Regression checks for v2.12 (deck shuffle, interleaving, filter-before-slice, repeat protection, Widok UI, viewer align) ---
   // 1. Widok marks the active filter and shows its scope clearly.
-  await js(`click('Widok')`);
+  await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
   assert.ok(await js(`root.querySelector('.layer [aria-current="page"]').textContent.includes('Wszystko')`), 'active filter is marked');
   assert.ok(await js(`root.querySelector('.layer h3').textContent.includes('Losowe')`), 'scope is shown');
@@ -948,7 +980,7 @@ try {
   assert.ok((await js(`JSON.parse(localStorage.karaFeedCache || '{"posts":[]}').posts.length`)) <= 20, 'feed cache stays bounded');
   // Switch back to Wszystko for clean teardown.
   randomVideos = false;
-  await js(`click('Widok')`);
+  await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
   assert.ok(await js(`root.querySelector('.layer [aria-current="page"]').textContent.includes('Wideo')`));
   await js(`click('Wszystko')`);
@@ -1008,7 +1040,7 @@ try {
       postOn('g', 903, 903, fileOn('g', 'c.png') + text('z dzialu g'))}${
       postOn('tech', 904, 904, fileOn('tech', 'd.png') + text('NSFW obrazek z tech'))}${
       postOn('tech', 908, 908, fileOn('tech', 'n.png') + text('nagie zdjęcia z internetu'))}${
-      postOn('tech', 905, 905, fileOn('tech', 'e.png') + text('mem ze slowem chuj i kutas bez tagu'))}${
+      postOn('tech', 905, 905, fileOn('tech', 'e.png') + text('mem ze slowem chuj i kutas bez tagu, na dworze +18 stopni'))}${
       postOn('b', 906, 906, fileOn('b', 'f.png') + text('z dzialu b'))}${
       postOn('tech', 907, 907, '<div class="file"><span class="fileText"><a href="/tech/src/sp.png">sp.png</a></span><a class="fileThumb" href="/tech/src/sp.png"><img class="spoiler" src="/tech/src/thumb/sp.png"></a></div>' + text('spoiler post'))}</div>`,
     '/tech/': `<div class="thread">${postOn('tech', 910, 910, fileOn('tech', 'ok.png') + text('czysty watek'))}${
@@ -1036,7 +1068,7 @@ try {
 
   // 1. Enable NSFW: Ukryj via Widok 3-way slider.
   const pickSeg = label => js(`all('.seg button').find(b => b.textContent.trim() === '${label}').click()`);
-  await js(`click('Widok')`);
+  await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1 && root.textContent.includes('Ochrona NSFW')`);
   await pickSeg('Ukryj');
   await until(`localStorage.karaNsfw === 'hide'`);
@@ -1092,7 +1124,7 @@ try {
     { thread: '${origin}/s/res/1.html', id: '1', board: 's', title: 'ukryty s' },
     { thread: '${origin}/tech/res/911.html', id: '911', board: 'tech', title: 'watek safe nazwa' }
   ]))`);
-  await js(`click('Zakładki')`);
+  await js(`click('Ulubione')`);
   await until(`root.textContent.includes('Ukryto zakładek NSFW: 1')`);
   assert.ok(!(await js(`root.querySelector('.layer').textContent.includes('ukryty s')`)), 'bookmark from /s/ hidden');
   // Opening a thread whose OP is NSFW (subject 18+) blocks the entire thread.
@@ -1112,7 +1144,7 @@ try {
   assert.ok(!(await js(`all('article .meta').some(m => m.textContent.includes('/s/') || m.textContent.includes('/g/'))`)), 'Losowe never yields /s/ or /g/');
 
   // 7. Strict (Maks) mode hides /b/, /noc/, and spoiler images too.
-  await js(`click('Widok')`);
+  await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
   await pickSeg('Maks');
   await until(`localStorage.karaNsfw === 'strict'`);
@@ -1130,14 +1162,14 @@ try {
   assert.ok(!strictOver.includes('spoiler post'), 'spoiler image post hidden in strict mode');
 
   // Disabled /g/ switch in Widok explains why it cannot be toggled while NSFW mode hides it.
-  await js(`click('Widok')`);
+  await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
   await js(`click('Dział /g/ (Gay Bar)')`);
   await until(`root.textContent.includes('ustaw Filtr NSFW na „Brak”')`);
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
   // 8. Blur media hides images/videos and clears .unblur when re-enabled.
-  await js(`click('Widok')`);
+  await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
   await js(`click('Rozmywaj multimedia')`);
   await until(`localStorage.karaBlurMedia === '1'`);
@@ -1146,7 +1178,32 @@ try {
   assert.equal(await js(`root.host.classList.contains('blur-media')`), true, 'blur-media class active');
   await js(`all('.slide img:not(.slide-bg)')[0].click()`);
   assert.equal(await js(`all('.slide')[0].classList.contains('unblur')`), true, 'tap reveals blurred media');
-  await js(`click('Widok')`);
+  // An uncovered picture stays uncovered, so a double tap adds it to favourites.
+  const tapAt = async selector => {
+    const at = await js(`(() => { const r = (${selector}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...at, id: 0 }] });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await js(`root.querySelector('.feed').scrollTop = 0`);
+  await pause(300);
+  assert.ok(!(await js(`all('article')[0].dataset.fav`)), 'not a favourite yet');
+  await tapAt(`all('.slide')[0]`);
+  await tapAt(`all('.slide')[0]`);
+  await until(`all('article')[0].dataset.fav === '1'`, 20);
+  await js(`all('.slide img:not(.slide-bg)')[0].click()`);
+  assert.equal(await js(`all('.slide')[0].classList.contains('unblur')`), true, 'another tap does not cover it again');
+  // The settings rows that call Android.
+  await js(`click('Ustawienia')`);
+  await until(`all('.layer').length === 1`);
+  for (const [label, call] of [['Sprawdź aktualizacje', 'checkUpdates'], ['Otwieraj linki', 'openLinkSettings']]) {
+    await js(`(() => { hostCalls.length = 0; all('.action-row').find(b => b.textContent.includes('${label}')).scrollIntoView(); })()`);
+    await pause(300);
+    await tapAt(`all('.action-row').find(b => b.textContent.includes('${label}'))`);
+    await until(`hostCalls.some(c => c[0] === '${call}')`, 20);
+  }
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
   await js(`click('Rozmywaj multimedia')`);
   await until(`localStorage.karaBlurMedia === '0'`);
@@ -1157,7 +1214,7 @@ try {
   await until(`all('.layer').length === 0`);
 
   // Restore defaults cleanly (flipping multiple switches in one visit).
-  await js(`click('Widok')`);
+  await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
   await js(`click('Rozmywaj multimedia')`);
   await pickSeg('Brak');
@@ -1185,7 +1242,7 @@ try {
   await until(`all('article').length > 0 && root.textContent.includes('normalny post z tech')`);
   assert.ok(await js(`root.textContent.includes('z dzialu s')`), '/s/ post allowed with NSFW: Pokazuj');
   assert.ok(!(await js(`root.textContent.includes('z dzialu g')`)), '/g/ post hidden while karaGayBar=0');
-  await js(`click('Widok')`);
+  await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
   await js(`click('Dział /g/ (Gay Bar)')`);
   await until(`localStorage.karaGayBar === '1'`);
@@ -1201,6 +1258,15 @@ try {
   await until(`all('.layer').length === 0 && all('article').length === 1 && root.textContent.includes('czysty watek')`);
   assert.ok(!(await js(`root.textContent.includes('opis') || root.textContent.includes('sprawdzcie')`)), '/tech/ refreshes immediately after onboarding NSFW: Ukryj');
   await js(`localStorage.removeItem('testAskOnboarding')`);
+  // An older WebView gets no token: the feed works, saving is off, and nothing offers what Android would refuse.
+  await js(`(() => { localStorage.testNoToken = '1'; window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/tech/?stary` });
+  await until(`!window.oldPage && all('article').length === 1`);
+  assert.ok(await js(`all('.rail button').find(b => b.textContent === 'Zapis wyłączony').disabled`), 'saving is off without a token');
+  await js(`click('Ustawienia')`);
+  await until(`all('.layer').length === 1`);
+  assert.equal(await js(`all('.action-row').length`), 0, 'no rows that need the bridge');
+  await js(`localStorage.removeItem('testNoToken')`);
   server.removeAllListeners('request');
   server.on('request', prevHandler217);
 

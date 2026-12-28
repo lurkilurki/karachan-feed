@@ -55,7 +55,7 @@
   const BOARDS = Object.values(GROUPS).flatMap(Object.keys);
   const NSFW_BOARDS = new Set(Object.keys(GROUPS['Pornografia']));
   const STRICT_NSFW_BOARDS = new Set([...NSFW_BOARDS, 'b', 'noc']);
-  const NSFW_TEXT_RE = /(?:^|[^\p{L}\p{N}])(?:nsfw|nsfl|18\+|\+18|porn|porno|pornografi[aię]|hentai|rule\s?34|r34|ecchi|doujin(?:shi)?|lewd|ahegao|gore|snuff|xxx|nudes?|nude|nudity|onlyfans|camwhore|sex\s?tape|sekstape|blowjob|handjob|creampie|bukkake|gangbang|bdsm|fetish|fetysz|erotyk[ai]|erotica|fap(?:ping)?|goon(?:ing|er)?|walenie\s+konia|zdj[eę]ci[ae]\s+nag(?:ie|ich)|nag(?:ie|ich)\s+(?:fot|zdj|kobiet|pa[nń]|dziewcz)\p{L}*)(?:$|[^\p{L}\p{N}])/iu;
+  const NSFW_TEXT_RE = /(?:^|[^\p{L}\p{N}])(?:nsfw|nsfl|18\+|\+18(?!\s*(?:[°º]|stopni))|porn|porno|pornografi[aię]|hentai|rule\s?34|r34|ecchi|doujin(?:shi)?|lewd|ahegao|gore|snuff|xxx|nudes?|nude|nudity|onlyfans|camwhore|sex\s?tape|sekstape|blowjob|handjob|creampie|bukkake|gangbang|bdsm|fetish|fetysz|erotyk[ai]|erotica|fap(?:ping)?|goon(?:ing|er)?|walenie\s+konia|zdj[eę]ci[ae]\s+nag(?:ie|ich)|nag(?:ie|ich)\s+(?:fot|zdj|kobiet|pa[nń]|dziewcz)\p{L}*)(?:$|[^\p{L}\p{N}])/iu;
   const RANDOM = 'losowe'; // not a board: random thread-starting posts from every board
   const canSave = Boolean(_saver && hostReady);
   let hideSeen = false;
@@ -218,9 +218,6 @@
         el('path', { d: 'M10 14a4.5 4.5 0 0 0 6.4 0l2.8-2.8a4.5 4.5 0 0 0-6.4-6.4L11.2 6.4' }),
         el('path', { d: 'M14 10a4.5 4.5 0 0 0-6.4 0l-2.8 2.8a4.5 4.5 0 0 0 6.4 6.4l1.6-1.6' }),
       ],
-      bookmark: [
-        el('path', { d: 'M6 4.5h12v16l-6-4-6 4v-16Z' }),
-      ],
       heart: [
         el('path', { d: 'M12 20.4s-7.4-4.7-9.3-9C1.1 7.7 3.2 4.5 6.8 4.5c2 0 3.7 1 5.2 2.9 1.5-1.9 3.2-2.9 5.2-2.9 3.6 0 5.7 3.2 4.1 6.9-1.9 4.3-9.3 9-9.3 9Z' }),
       ],
@@ -245,7 +242,6 @@
       ],
     };
     const nodes = shapes[name] || [];
-    if (name === 'bookmark') svg.dataset.fillMark = '1';
     svg.append(...nodes);
     return svg;
   };
@@ -499,7 +495,7 @@
     @keyframes sheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
     @keyframes shadeFade { from { opacity: 0; } to { opacity: 1; } }
     .posts { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
-    .row { padding: 12px 16px; border-bottom: 1px var(--line-style, solid) var(--line); content-visibility: auto; contain-intrinsic-size: auto 150px; }
+    .row { padding: 12px 16px; border-bottom: 1px var(--line-style, solid) var(--line); content-visibility: auto; contain-intrinsic-size: 150px; contain-intrinsic-size: auto 150px; }
     .row.target { background: var(--mark); }
     .posts h3 { padding: 18px 16px 4px; color: var(--dim); font-size: 14px; }
     .board { display: flex; align-items: center; gap: 10px; width: calc(100% - 24px); min-height: 48px; margin: 0 12px 6px;
@@ -534,8 +530,6 @@
     .tools button { min-width: 0; min-height: 36px; padding: 0 12px; border-radius: 999px; display: inline-flex; align-items: center;
                     gap: 6px; background: rgba(0, 26, 38, 0.90); border: 1px solid rgba(0, 120, 158, 0.55); color: #8deeff;
                     font-size: 13px; font-weight: 600; }
-    .tools button.marked { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .tools button.marked svg { fill: currentColor; }
     .tools button svg { display: block; flex-shrink: 0; }
     .find { display: block; width: calc(100% - 32px); margin: 12px 16px 4px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line);
             border-radius: 12px; background: var(--chip); color: var(--fg); font: 16px sans-serif; }
@@ -603,6 +597,16 @@
     if (blurMedia) root.querySelectorAll('.slide.unblur').forEach(s => s.classList.remove('unblur'));
   };
   syncBlur();
+  // A hold opens a thread under the finger, so the click of its release could land on the new panel. No click comes at all
+  // when Android itself saw a long press, so the next touch ends the wait.
+  let swallowClick = false;
+  root.addEventListener('touchstart', () => { swallowClick = false; }, { capture: true, passive: true });
+  root.addEventListener('click', event => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
   let noticeTimer = 0;
   let noticeEl = null;
   function showNotice(text) {
@@ -918,9 +922,9 @@
       };
     } else {
       el.onclick = event => {
-        if (!blurMedia) return;
+        if (!blurMedia || box.classList.contains('unblur')) return; // stays uncovered, so a double tap can add it to favourites
         event.stopPropagation();
-        box.classList.toggle('unblur');
+        box.classList.add('unblur');
       };
     }
     if (isVideo) {
@@ -963,7 +967,6 @@
       errAbort = null;
       box.querySelector('.problem')?.remove();
     };
-    el.dataset.clearProblem = '1';
     el._clearProblem = clearProblem;
     if (!isVideo) {
       el.onload = () => {
@@ -988,7 +991,7 @@
         else if (type.startsWith('text/')) reason = `HTTP ${response.status} (${type.split(';')[0]})`;
       } catch {
         if (abort.signal.aborted && myGen !== errGen) return;
-        reason = 'brak połączenia';
+        reason = t.signal.aborted ? 'przekroczono czas oczekiwania' : 'brak połączenia';
       } finally {
         t.clear();
         if (errAbort === abort) errAbort = null;
@@ -1061,6 +1064,7 @@
       }
       if (post.files.size > 1) {
         const badge = make('div', { className: 'dots' }, `1 / ${post.files.size}`);
+        if ([...post.files.keys()].some(isVideoUrl)) badge.style.top = '106px'; // below the film's own bar
         el.append(badge);
         strip.addEventListener('scroll', () => {
           const at = Math.min(post.files.size, index() + 1);
@@ -1111,27 +1115,19 @@
       let lastTap = null;
       let lastTouchToggle = 0;
       let holdTimer = 0;
-      let holdFired = false;
       const cancelHold = () => { clearTimeout(holdTimer); holdTimer = 0; };
-      el.addEventListener('click', event => {
-        if (!holdFired) return;
-        holdFired = false;
-        event.preventDefault();
-        event.stopPropagation();
-      }, true);
       el.addEventListener('touchstart', event => {
         cancelHold();
         if (event.touches.length !== 1 || ignored(event.target)) { touchStart = null; return; }
         const t = event.touches[0];
         touchStart = { x: t.clientX, y: t.clientY, time: event.timeStamp };
-        holdFired = false;
         if (hasThread && event.isTrusted && !(blurMedia && event.target.closest?.('.slide:not(.unblur)'))) {
           holdTimer = setTimeout(() => {
             holdTimer = 0;
             if (!touchStart || !el.isConnected) return;
             touchStart = null;
             lastTap = null;
-            holdFired = true;
+            swallowClick = true;
             buzz();
             openThread(post);
           }, 480);
@@ -1767,6 +1763,7 @@
       if (!visitedPages.has(board)) visitedPages.set(board, new Set());
       return visitedPages.get(board);
     };
+    const inFlight = new Map(); // board -> its running fetch; a slow one can outlive the call that started it
     const bufferedBoards = () => [...boardBuffer.entries()].filter(([, list]) => list.length > 0).map(([b]) => b);
 
     function boardWeight(board) {
@@ -1791,7 +1788,6 @@
         const fresh = available.filter(b => b !== lastBoard && !recentBoards.includes(b));
         const notLast = available.filter(b => b !== lastBoard);
         const candidates = fresh.length ? fresh : (notLast.length ? notLast : available);
-        if (available.length === 1 && candidates[0] === lastBoard && out.length > 0 && singleBoardCap <= 1) break;
         const board = candidates[Math.floor(Math.random() * candidates.length)];
         const queue = boardBuffer.get(board);
         while (queue.length) {
@@ -1811,7 +1807,7 @@
     }
 
     async function next() {
-      const eligiblePool = () => BOARDS.filter(b => b !== '*' && !isBlockedBoard(b) && !emptyBoards.has(b) && !drainedBoards.has(b) && !(boardBuffer.get(b)?.length));
+      const eligiblePool = () => BOARDS.filter(b => b !== '*' && !isBlockedBoard(b) && !emptyBoards.has(b) && !drainedBoards.has(b) && !inFlight.has(b) && !(boardBuffer.get(b)?.length));
       const readyCount = bufferedBoards().length;
       if (readyCount >= 2) {
         const batch = drain(6, 3);
@@ -1828,22 +1824,24 @@
         if (!pool.length) {
           const leftover = drain(6, 3);
           if (leftover.length) return leftover;
-          break;
+          if (!inFlight.size) break;
+          await Promise.race([...inFlight.values()].map(job => job.catch(() => {})));
+          round--;
+          continue;
         }
         const boards = pickWeighted(pool, boardWeight, 3);
-        let addedThisRound = 0;
-        const jobs = boards.map(async board => {
+        const visit = async board => {
           const first = new _URL(`/${board}/`, location.href).href;
-          let doc;
+          let firstDoc;
           if (!boardPages.has(board)) {
             try {
-              doc = await fetchDoc(first, signal, 15000);
+              firstDoc = await fetchDoc(first, signal, 15000);
             } catch (err) {
               if (err.status === 404 || err.status === 410) emptyBoards.add(board); // closed: do not ask again
               throw err;
             }
             const known = new Map([[0, first]]);
-            mergePagerLinks(known, doc, first, board);
+            mergePagerLinks(known, firstDoc, first, board);
             boardPages.set(board, known);
           }
           const known = boardPages.get(board);
@@ -1851,7 +1849,8 @@
           const unvisited = [...known.values()].filter(u => !visited.has(u));
           if (!unvisited.length) { drainedBoards.add(board); return; }
           const url = unvisited[Math.floor(Math.random() * unvisited.length)];
-          if (!doc || url !== first) {
+          let doc = url === first ? firstDoc : null;
+          if (!doc) {
             try {
               doc = await fetchDoc(url, signal, 15000);
             } catch (err) {
@@ -1865,22 +1864,28 @@
             }
             mergePagerLinks(known, doc, url, board);
           }
-          visited.add(url);
-          const allOps = parsePosts(doc, url).filter(p => p.op);
-          if (!allOps.length && known.size <= 1) emptyBoards.add(board);
+          const take = (page, pageUrl) => {
+            visited.add(pageUrl);
+            const allOps = parsePosts(page, pageUrl).filter(p => p.op);
+            if (!allOps.length && known.size <= 1) emptyBoards.add(board);
+            const seenPageMedia = new Set();
+            const matching = [];
+            for (const op of shuffle(allOps)) {
+              if (!passes(op) || isDuplicate(op)) continue;
+              const opKey = `${op.thread}|${op.id}`;
+              if (bufferedKeys.has(opKey)) continue;
+              const mKeys = [...op.files.keys()].map(mediaKey).filter(Boolean);
+              if (mKeys.length && mKeys.every(k => seenPageMedia.has(k))) continue;
+              mKeys.forEach(k => seenPageMedia.add(k));
+              bufferedKeys.add(opKey);
+              matching.push(op);
+            }
+            return matching;
+          };
+          let matching = take(doc, url);
+          // The first page was fetched for its page links; always using it would favour the newest posts.
+          if (!matching.length && firstDoc && url !== first) matching = take(firstDoc, first);
           if (![...known.values()].some(u => !visited.has(u))) drainedBoards.add(board);
-          const seenPageMedia = new Set();
-          const matching = [];
-          for (const op of shuffle(allOps)) {
-            if (!passes(op) || isDuplicate(op)) continue;
-            const opKey = `${op.thread}|${op.id}`;
-            if (bufferedKeys.has(opKey)) continue;
-            const mKeys = [...op.files.keys()].map(mediaKey).filter(Boolean);
-            if (mKeys.length && mKeys.every(k => seenPageMedia.has(k))) continue;
-            mKeys.forEach(k => seenPageMedia.add(k));
-            bufferedKeys.add(opKey);
-            matching.push(op);
-          }
           const stats = boardStats.get(board) || { fetches: 0, hits: 0 };
           stats.fetches += 1;
           if (matching.length) {
@@ -1888,22 +1893,26 @@
             const queue = boardBuffer.get(board) || [];
             queue.push(...matching);
             boardBuffer.set(board, queue);
-            addedThisRound += matching.length;
           }
           boardStats.set(board, stats);
+        };
+        const jobs = boards.map(board => {
+          const job = visit(board).finally(() => inFlight.delete(board));
+          inFlight.set(board, job);
+          return job;
         });
         const all = Promise.allSettled(jobs);
-        // The first board with matching posts gives the others half a second more. Slower ones stay buffered for the next call.
+        // Once any posts are ready, the other boards get half a second more. Slower ones stay buffered for the next call.
         // Not Promise.any, which WebViews older than Chrome 85 lack.
         let quickTimer = 0;
         const quick = new Promise(done => {
-          jobs.forEach(job => job.then(() => {
-            if (addedThisRound > 0 && !quickTimer) quickTimer = setTimeout(done, 500);
-          }, () => {}));
+          const arm = () => { if (!quickTimer && bufferedBoards().length) quickTimer = setTimeout(done, 500); };
+          arm();
+          inFlight.forEach(job => job.then(arm, () => {}));
         });
         await Promise.race([all, quick]);
         clearTimeout(quickTimer);
-        if (addedThisRound > 0 || bufferedBoards().length > 0) {
+        if (bufferedBoards().length > 0) {
           const batch = drain(6, 3);
           if (batch.length) return batch;
         }
@@ -2022,7 +2031,7 @@
           choiceCard('NSFW: Pokazuj', showDesc, () => pick('show')),
           choiceCard('NSFW: Ukryj', 'Blokuje działy /s/ i /g/ oraz posty i odpowiedzi oznaczone jako NSFW / 18+.', () => pick('hide')),
           choiceCard('NSFW: Maksymalny', 'Wszystko jak wyżej + ukrywa całe działy /b/, /noc/ i obrazki spoiler.', () => pick('strict')),
-          make('div', { className: 'note' }, 'Filtr blokuje wybrane działy i oznaczone treści tekstowe; nie skanuje pikseli nieoznaczonych plików. Możesz to później zmienić w menu Widok.')));
+          make('div', { className: 'note' }, 'Filtr blokuje wybrane działy i oznaczone treści tekstowe; nie skanuje pikseli nieoznaczonych plików. Możesz to później zmienić w menu Ustawienia.')));
     };
     const renderGayBarStep = () => {
       titleEl.textContent = 'Dział /g/ (Gay Bar)';
@@ -2040,7 +2049,7 @@
             'Czy chcesz widzieć treści z działu /g/ (Gay Bar) w feedzie Losowe, /*/ oraz na liście działów?'),
           choiceCard('Nie, ukryj', 'Ukrywa treści z /g/ niezależnie od ustawienia innych działów NSFW.', () => answer(false), true),
           choiceCard('Tak, pokazuj', 'Pokazuje treści z /g/ (o ile tryb NSFW na to pozwala).', () => answer(true)),
-          make('div', { className: 'note' }, 'Możesz to później w każdej chwili zmienić w menu Widok.')));
+          make('div', { className: 'note' }, 'Możesz to później w każdej chwili zmienić w menu Ustawienia.')));
     };
     if (!gayBarChoice) renderGayBarStep();
     else renderNsfwStep();
@@ -2457,17 +2466,10 @@
           if (board === RANDOM) {
             const posts = await randomDeck.next();
             if (current !== state) return;
-            added = posts.length;
-            if (added) {
-              storeRecentSeen(recentSeenList);
-              addPosts(posts);
-              save();
-            } else {
-              observerPaused = true;
-              more.disconnect();
-              say('Nie ma już nowych postów do wylosowania.', 'Losuj od nowa', resetRandom);
-              return;
-            }
+            added = posts.length; // never 0: the deck throws 'no_posts' instead
+            storeRecentSeen(recentSeenList);
+            addPosts(posts);
+            save();
             continue;
           }
           const next = Math.min(...[...pages.keys()].filter(n => n > state.page));
@@ -2563,8 +2565,8 @@
       ...(nsfwMode === 'show' ? [tab('s', '/s/')] : []),
       tabs.includes(board) ? button('Działy ▾', () => openBoardList(board)) : tab(board, `/${board}/ ▾`, () => openBoardList(board)),
       make('button', { ariaLabel: 'Odśwież', onclick: () => showBoard(board) }, svgIcon('refresh', 18)),
-      make('button', { ariaLabel: 'Widok', onclick: () => openView(board) }, svgIcon('settings', 19)),
-      make('button', { ariaLabel: 'Zakładki', onclick: openBooks }, svgIcon('heart', 19))), pullHint);
+      make('button', { ariaLabel: 'Ustawienia', onclick: () => openView(board) }, svgIcon('settings', 19)),
+      make('button', { ariaLabel: 'Ulubione', onclick: openBooks }, svgIcon('heart', 19))), pullHint);
     let settle;
     feed.el.onscroll = () => { clearTimeout(settle); settle = setTimeout(save, 500); };
     state.destroy = () => {
@@ -2694,7 +2696,7 @@
       const rawBoard = openedBoard || (isBoardName(storedBoard) ? storedBoard : RANDOM);
       const board = !openedBoard && isBlockedBoard(rawBoard) ? RANDOM : rawBoard;
       const safeSaved = saved && !isBlockedBoard(saved.board) ? saved : null;
-      const usable = boardPage || (!openedBoard && isIndexDoc);
+      const usable = boardPage || isIndexDoc;
       const doc = !safeSaved && usable && board === pathBoard && !isBlockedBoard(board) && document.querySelector(POST) ? document.cloneNode(true) : null;
       const shown = safeSaved ? showBoard(safeSaved.board, null, safeSaved) : showBoard(board, doc, null, doc ? boardPage : 0); // a page that is gone has no posts: start from the first
       if (safeSaved?.thread && !isBlockedBoard(boardOfThread(safeSaved.thread.thread))) openThread(safeSaved.thread, safeSaved.thread.id);

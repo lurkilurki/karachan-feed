@@ -24,8 +24,8 @@ sealed class UpdateCheckResult {
 
 /**
  * Checks the repository's latest GitHub Release in native code (never inside the WebView).
- * Prefers the GitHub /releases/latest redirect (no unauthenticated API rate limit),
- * falling back to api.github.com if needed.
+ * Asks api.github.com first, because only it gives the APK's SHA-256, and falls back to the
+ * GitHub /releases/latest redirect, which has no unauthenticated rate limit.
  */
 object UpdateChecker {
     private const val TAG = "KaraUpdate"

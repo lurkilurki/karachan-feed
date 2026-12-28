@@ -33,6 +33,7 @@ class MediaSaver(context: Context, initialToken: String) {
     internal companion object {
         const val MAX_FILE_BYTES = 150L * 1024L * 1024L
         const val MAX_CONCURRENT = 10
+        const val ORPHAN_AGE_SECONDS = 60L * 60L
         const val MAX_BASE64_CHUNK_LEN = 262_144
         const val MAX_BASE_NAME_LEN = 80
         const val IMAGE_FOLDER = "Pictures/KaraFeed/"
@@ -259,7 +260,11 @@ class MediaSaver(context: Context, initialToken: String) {
         return published
     }
 
-    /** Deletes orphaned IS_PENDING rows left behind if Android killed the process mid-download. */
+    /**
+     * Deletes orphaned IS_PENDING rows left behind if Android killed the process mid-download.
+     * Only old ones: a second activity has its own MediaSaver, whose running saves are not in [items].
+     */
+    @Suppress("DEPRECATION") // setIncludePending works on every supported version; its replacement needs API 30
     fun cleanupOrphans() {
         val targets = listOf(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI to IMAGE_FOLDER,
@@ -267,12 +272,14 @@ class MediaSaver(context: Context, initialToken: String) {
         )
         for ((collection, folder) in targets) {
             val staleUris = ArrayList<Uri>()
+            val oldest = System.currentTimeMillis() / 1000 - ORPHAN_AGE_SECONDS
             try {
                 resolver.query(
-                    collection,
+                    MediaStore.setIncludePending(collection), // left out of results by default
                     arrayOf(MediaStore.MediaColumns._ID),
-                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 1",
-                    arrayOf(folder),
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 1" +
+                        " AND ${MediaStore.MediaColumns.DATE_ADDED} < ?",
+                    arrayOf(folder, oldest.toString()),
                     null,
                 )?.use { cursor ->
                     val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)

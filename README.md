@@ -18,7 +18,7 @@ Aplikacja jest celowo mała i składa się z czterech głównych części:
 - **Host Android** — `MainActivity.kt` zarządza WebView, pionową orientacją ekranu, paskami systemowymi, deep linkami, cyklem życia aplikacji, nawigacją wstecz oraz akcjami natywnymi chronionymi tokenem.
 - **UI feedu** — `app/src/main/assets/feed.js` działa na obsługiwanych originach Karachana. Odczytuje HTML strony, buduje feed w Shadow DOM i w razie potrzeby pobiera kolejne strony działów oraz wątków.
 - **Zapisywanie mediów** — `MediaSaver.kt` strumieniuje pobrane pliki do Android MediaStore. Ogranicza rozmiar i liczbę równoczesnych zapisów, sanityzuje nazwy, sprawdza sygnatury plików (magic bytes) i usuwa niekompletne pliki.
-- **Aktualizacje w aplikacji** — `UpdateChecker.kt` i `UpdateInstaller.kt` sprawdzają najnowsze wydanie na GitHub Releases (raz na 6 godzin przy starcie oraz ręcznie z menu **Ustawienia → Sprawdź aktualizacje**), pobierają plik APK bezpośrednio w aplikacji z weryfikacją `SHA-256`, nazwy pakietu i wersji, a następnie uruchamiają systemowy instalator Androida (Android dodatkowo weryfikuje zgodność certyfikatu podpisu). W oficjalnie podpisanych wydaniach wykrytej aktualizacji nie można pominąć — do czasu jej zainstalowania aplikacja pozostaje zablokowana (z opcją zamknięcia lub ponowienia pobierania); lokalne buildy podpisane innym kluczem mogą odłożyć aktualizację. Wymaga uprawnienia `REQUEST_INSTALL_PACKAGES` (używanego wyłącznie do tej funkcji).
+- **Aktualizacje w aplikacji** — `UpdateChecker.kt` i `UpdateInstaller.kt` sprawdzają najnowsze wydanie na GitHub Releases (raz na 6 godzin przy starcie oraz ręcznie z menu **Ustawienia → Sprawdź aktualizacje**), pobierają plik APK bezpośrednio w aplikacji z weryfikacją nazwy pakietu, wersji i `SHA-256` (gdy poda ją GitHub API), a następnie uruchamiają systemowy instalator Androida (Android dodatkowo weryfikuje zgodność certyfikatu podpisu). W oficjalnie podpisanych wydaniach wykrytej aktualizacji nie można pominąć — do czasu jej zainstalowania aplikacja pozostaje zablokowana (z opcją zamknięcia lub ponowienia pobierania); lokalne buildy podpisane innym kluczem mogą odłożyć aktualizację. Wymaga uprawnienia `REQUEST_INSTALL_PACKAGES` (używanego wyłącznie do tej funkcji).
 
 Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót do istniejącej sesji przywraca zapisany dział, pozycję i otwarty wątek. Zewnętrzne linki do działów i wątków są akceptowane wyłącznie dla `karachan.org` i `www.karachan.org`.
 
@@ -50,7 +50,7 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 
 ## Budowanie
 
-Wymagania: JDK 21, Android SDK Platform 36 oraz Android SDK build tools dostępne dla Gradle. Do działania aplikacji na telefonie wymagany jest Android 10+ (API 29) z aktualnym **Android System WebView** (Chromium 80+; starsze WebView bez `DOCUMENT_START_SCRIPT` działają z wyłączonym zapisywaniem mediów).
+Wymagania: JDK 21, Android SDK Platform 36 oraz Android SDK build tools dostępne dla Gradle. Do działania aplikacji na telefonie wymagany jest Android 10+ (API 29) z aktualnym **Android System WebView** (Chromium 84+; WebView bez `DOCUMENT_START_SCRIPT` działają bez zapisywania mediów, systemowego udostępniania, wibracji, skrótu do ustawień linków i ręcznego sprawdzania aktualizacji).
 
 ```sh
 ./gradlew --no-daemon assembleDebug

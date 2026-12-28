@@ -126,6 +126,7 @@ class MainActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (!request.isForMainFrame || isSite(request.url)) return false
+                    if (!request.hasGesture()) return true // only a tap may leave the app, never a script by itself
                     val scheme = request.url.scheme?.lowercase(Locale.ROOT)
                     if (scheme == "https" || scheme == "http" || scheme == "mailto" || scheme == "tel") {
                         try {
@@ -305,10 +306,13 @@ class MainActivity : Activity() {
 
     private fun showUpdateDialog(currentVersion: String, update: AvailableUpdate) {
         if (isFinishing || isDestroyed || updateDialog?.isShowing == true || downloadDialog?.isShowing == true) return
+        val mandatory = isOfficialBuild
+        // An update that can wait must not replace the only button that restarts a crashed page or retries a failed load.
+        if (!mandatory && errorDialog?.isShowing == true) return
         errorDialog?.dismiss()
         errorDialog = null
-        val mandatory = isOfficialBuild
-        val canDirectDownload = update.apkUrl != null && UpdateChecker.isAllowedApkUrl(update.apkUrl)
+        // Android refuses the official APK over a build signed with another key.
+        val canDirectDownload = mandatory && update.apkUrl != null && UpdateChecker.isAllowedApkUrl(update.apkUrl)
         val builder = AlertDialog.Builder(this)
             .setTitle(if (mandatory) "Wymagana aktualizacja: ${update.version}" else "Dostępna nowa wersja: ${update.version}")
             .setMessage(
