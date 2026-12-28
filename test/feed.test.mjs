@@ -523,6 +523,9 @@ try {
   const roach = await js(look);
   assert.equal(roach[0], 'rgb(255, 254, 237)');
   assert.ok(roach[1].includes('/img/themes/stars_5') && roach[1].includes('/img/themes/mitsuba_1'));
+  // Expanded text overlay must fade out to full transparency at its top edge (no hard horizontal seam).
+  const openFade = await js(`(() => { const info = root.querySelector('.info'); const had = info.classList.contains('is-open'); info.classList.add('is-open'); const bg = getComputedStyle(info).backgroundImage; if (!had) info.classList.remove('is-open'); return bg; })()`);
+  assert.match(openFade, /rgba\(255,\s*254,\s*237,\s*0\)\s*100%\)/, 'Roach expanded overlay fades to transparent');
   await shot('11-roach-feed.png');
   await pickTheme('Stars');
   assert.ok(await js(`hostCalls.some(c => c[0] === 'setTheme' && c[1] === 'stars')`), 'Android is told');
