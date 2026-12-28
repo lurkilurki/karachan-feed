@@ -1,6 +1,6 @@
 # Karachan
 
-Karachan to klient Android dla [karachan.org](https://karachan.org). Zastępuje strony działów pełnoekranowym, pionowym feedem, zachowując dostęp do wątków i multimediów.
+Karachan to nieoficjalny klient Android dla [karachan.org](https://karachan.org) (niepowiązany z administracją serwisu). Zastępuje strony działów pełnoekranowym, pionowym feedem, zachowując dostęp do wątków i multimediów.
 
 ## Pobieranie
 
@@ -68,7 +68,13 @@ Bez nich build release jest podpisywany lokalnym kluczem debug, co wystarcza do 
 
 ## Testy regresyjne
 
-Zestaw testów uruchamia faktyczny plik `feed.js` w headless Chrome na lokalnym, syntetycznym dziale. Sprawdza parsowanie i renderowanie feedu, nawigację i historię, gesty dotykowe, leniwe ładowanie mediów, mostki zapisywania/udostępniania, tryb offline, zakładki, filtry, ukrywanie obejrzanych postów, prędkość wideo, linki do wątków i stron, powrót do zapisanej pozycji po linku, wygaśnięciu sprawdzenia przeglądarki lub restarcie, zrównoważone losowanie/filtrowanie/mieszanie w `Losowe`, ochronę przed powtórkami po odświeżeniu, ograniczony rozmiar cache, wyrównanie slajdów w przeglądarce wieloplikowej oraz wcześniej naprawione błędy. Przekazywanie linków z innych aplikacji na Androidzie nie jest objęte testem.
+Zestaw testów uruchamia faktyczny plik `feed.js` w headless Chrome na lokalnym, syntetycznym dziale. Obejmuje m.in.:
+- parsowanie i renderowanie feedu, nawigację, historię oraz gesty dotykowe,
+- leniwe ładowanie mediów, mostki zapisywania/udostępniania, tryb offline i ograniczony rozmiar cache,
+- zakładki, filtry widoku, ukrywanie obejrzanych, prędkość wideo i wyrównanie slajdów w przeglądarce wieloplikowej,
+- zrównoważone losowanie/filtrowanie/mieszanie w `Losowe`, ochronę przed powtórkami po odświeżeniu oraz odzyskiwanie pozycji po linku, wygaśnięciu sprawdzenia przeglądarki lub restarcie.
+
+Przekazywanie linków z innych aplikacji na Androidzie nie jest objęte testem.
 
 Wymagania: Node.js 22 lub nowszy oraz Chrome/Chromium.
 
@@ -84,7 +90,7 @@ GitHub Actions uruchamia testy przeglądarkowe oraz buduje pliki APK debug i rel
 
 - **Brak backendu i telemetrii**: aplikacja łączy się bezpośrednio z `https://karachan.org` / `https://www.karachan.org` w Android WebView, wyłącza statystyki użycia WebView oraz wyłącza backupy Androida.
 - **Izolacja mostków natywnych**: `KaraSaver` i `KaraHost` wymagają losowego tokena generowanego przy każdym uruchomieniu i wstrzykiwanego wyłącznie w momencie startu dokumentu (`DOCUMENT_START_SCRIPT`); zapis plików weryfikuje rozszerzenia (bez SVG), magic bytes, znaki w nazwie, rozmiar i limit równoczesnych zapisów po stronie natywnej.
-- **`localStorage` w WebView**: zakładki, zapisana pozycja czytania i historia obejrzanych postów są trzymane w `localStorage` dla `karachan.org`, więc skrypty z samego origina strony mogą je odczytać lub wyczyścić (nie mają natomiast dostępu do mostków natywnych ani plików w galerii).
+- **`localStorage` w WebView**: zakładki, zapisana pozycja czytania i historia obejrzanych postów są trzymane w `localStorage` dla `karachan.org`, więc skrypty z samej strony karachan.org mogą je odczytać lub wyczyścić (nie mają natomiast dostępu do mostków natywnych ani plików w galerii).
 - **Oficjalne wydania**: pobieraj APK wyłącznie z [GitHub Releases](https://github.com/lurkilurki/karachan-feed/releases), podpisane prywatnym kluczem release (trzymanym poza repozytorium). Zweryfikuj `SHA-256` pliku APK oraz odcisk certyfikatu podany w sekcji **Pobieranie**.
 
 ## Licencja
