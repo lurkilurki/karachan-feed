@@ -11,6 +11,8 @@ import java.util.Locale
 data class AvailableUpdate(
     val version: String,
     val releaseUrl: String,
+    val apkUrl: String? = null,
+    val apkSha256: String? = null,
 )
 
 sealed class UpdateCheckResult {
@@ -41,6 +43,9 @@ object UpdateChecker {
     private val VERSION_PATTERN = Regex("^(\\d+(?:\\.\\d+){0,3})$")
     private val RELEASE_PATH_PATTERN = Regex("^/$REPO_PATH/releases/(?:latest|tag/[A-Za-z0-9._-]+)$")
     private val RELEASE_TAG_PATH_PATTERN = Regex("^/$REPO_PATH/releases/tag/([A-Za-z0-9._-]+)$")
+    private val APK_DOWNLOAD_PATH_PATTERN = Regex("^/$REPO_PATH/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\.apk$")
+    private val SHA256_HEX_PATTERN = Regex("^[0-9a-f]{64}$")
+    private val ALLOWED_CDN_HOSTS = setOf("objects.githubusercontent.com", "release-assets.githubusercontent.com")
 
     fun normalizeVersion(raw: String?): String? {
         val cleaned = raw?.trim()?.removePrefix("v")?.removePrefix("V") ?: return null
@@ -76,7 +81,28 @@ object UpdateChecker {
         }
     }
 
-    internal fun extractTagFromLocation(location: String?): Pair<String, String>? {
+    fun isAllowedApkUrl(raw: String?, allowCdn: Boolean = false): Boolean {
+        if (raw.isNullOrBlank() || raw.contains("..") || raw.contains('\\')) return false
+        if (raw.contains("%2e", ignoreCase = true) || raw.contains("%5c", ignoreCase = true)) return false
+        return try {
+            val uri = URI(raw)
+            val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+            val path = uri.rawPath ?: return false
+            if (uri.scheme?.lowercase(Locale.ROOT) != "https" || uri.userInfo != null) return false
+            if (uri.port != -1 && uri.port != 443) return false
+            if (host == "github.com") return APK_DOWNLOAD_PATH_PATTERN.matches(path)
+            allowCdn && host in ALLOWED_CDN_HOSTS
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun parseSha256Digest(raw: String?): String? {
+        val hex = raw?.trim()?.lowercase(Locale.ROOT)?.removePrefix("sha256:") ?: return null
+        return if (SHA256_HEX_PATTERN.matches(hex)) hex else null
+    }
+
+    internal fun extractTagFromLocation(location: String?): Triple<String, String, String>? {
         val raw = location?.trim() ?: return null
         if (raw.isEmpty() || raw.contains("..") || raw.contains('\\')) return null
         val resolved = try {
@@ -92,7 +118,8 @@ object UpdateChecker {
         }
         val tag = RELEASE_TAG_PATH_PATTERN.matchEntire(path)?.groupValues?.getOrNull(1) ?: return null
         val version = normalizeVersion(tag) ?: return null
-        return version to resolved
+        val apkUrl = "${RELEASES_PREFIX}download/$tag/karachan-feed-$version.apk"
+        return Triple(version, resolved, apkUrl)
     }
 
     fun skipVersion(prefs: SharedPreferences, version: String) {
@@ -108,13 +135,13 @@ object UpdateChecker {
             if (lastCheck in 1..now && now - lastCheck < CHECK_INTERVAL_MS) return UpdateCheckResult.Skipped
         }
 
-        val webResult = checkViaRedirect(current)
-        val outcome = if (webResult is UpdateCheckResult.Failed) {
-            Log.w(TAG, "redirect check failed (${webResult.reason}), trying API fallback")
-            val apiResult = checkViaApi(current)
-            if (apiResult is UpdateCheckResult.Failed) webResult else apiResult
+        val apiResult = checkViaApi(current)
+        val outcome = if (apiResult is UpdateCheckResult.Failed) {
+            Log.w(TAG, "API check failed (${apiResult.reason}), trying redirect fallback")
+            val webResult = checkViaRedirect(current)
+            if (webResult is UpdateCheckResult.Failed) apiResult else webResult
         } else {
-            webResult
+            apiResult
         }
 
         if (outcome !is UpdateCheckResult.Failed) {
@@ -145,10 +172,16 @@ object UpdateChecker {
             val code = conn.responseCode
             if (code in 300..399) {
                 val location = conn.getHeaderField("Location")
-                val (latest, safeUrl) = extractTagFromLocation(location)
+                val (latest, safeUrl, apkUrl) = extractTagFromLocation(location)
                     ?: return UpdateCheckResult.Failed("nieprawidłowy adres wydania")
                 return if (isNewer(latest, current)) {
-                    UpdateCheckResult.Available(AvailableUpdate(version = latest, releaseUrl = safeUrl))
+                    UpdateCheckResult.Available(
+                        AvailableUpdate(
+                            version = latest,
+                            releaseUrl = safeUrl,
+                            apkUrl = if (isAllowedApkUrl(apkUrl)) apkUrl else null,
+                        ),
+                    )
                 } else {
                     UpdateCheckResult.UpToDate(current)
                 }
@@ -197,7 +230,29 @@ object UpdateChecker {
             if (!isNewer(latest, current)) return UpdateCheckResult.UpToDate(current)
             val htmlUrl = json.optString("html_url", "")
             val safeUrl = if (isAllowedReleaseUrl(htmlUrl)) htmlUrl else "${RELEASES_PREFIX}latest"
-            UpdateCheckResult.Available(AvailableUpdate(version = latest, releaseUrl = safeUrl))
+            var apkUrl: String? = null
+            var apkSha256: String? = null
+            val assets = json.optJSONArray("assets")
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name", "")
+                    val downloadUrl = asset.optString("browser_download_url", "")
+                    if (name.endsWith(".apk", ignoreCase = true) && isAllowedApkUrl(downloadUrl)) {
+                        apkUrl = downloadUrl
+                        apkSha256 = parseSha256Digest(asset.optString("digest", ""))
+                        break
+                    }
+                }
+            }
+            UpdateCheckResult.Available(
+                AvailableUpdate(
+                    version = latest,
+                    releaseUrl = safeUrl,
+                    apkUrl = apkUrl,
+                    apkSha256 = apkSha256,
+                ),
+            )
         } catch (_: Exception) {
             UpdateCheckResult.Failed("brak połączenia")
         } finally {

@@ -30,6 +30,9 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -60,9 +63,13 @@ class MainActivity : Activity() {
     private val saveToken = UUID.randomUUID().toString()
     private var errorDialog: AlertDialog? = null
     private var updateDialog: AlertDialog? = null
+    private var downloadDialog: AlertDialog? = null
+    private var pendingInstallApk: java.io.File? = null
     private var backCallback: OnBackInvokedCallback? = null
     private var webDestroyed = false
     private val updateCheckRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val updateDownloadRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val updateDownloadCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,7 +86,10 @@ class MainActivity : Activity() {
             .replace("@ORIGINS@", SITE_ORIGINS.joinToString(" "))
         saver = MediaSaver(this, saveToken)
         if (savedInstanceState == null) {
-            Thread({ saver.cleanupOrphans() }, "kara-media-cleanup").apply {
+            Thread({
+                saver.cleanupOrphans()
+                UpdateInstaller.cleanupOldApks(this)
+            }, "kara-startup-cleanup").apply {
                 isDaemon = true
                 start()
             }
@@ -244,17 +254,25 @@ class MainActivity : Activity() {
     }
 
     private fun showUpdateDialog(currentVersion: String, update: AvailableUpdate) {
-        if (isFinishing || isDestroyed || errorDialog?.isShowing == true || updateDialog?.isShowing == true) return
+        if (isFinishing || isDestroyed || errorDialog?.isShowing == true ||
+            updateDialog?.isShowing == true || downloadDialog?.isShowing == true
+        ) return
+        val canDirectDownload = update.apkUrl != null && UpdateChecker.isAllowedApkUrl(update.apkUrl)
         updateDialog = AlertDialog.Builder(this)
             .setTitle("Dostępna nowa wersja: ${update.version}")
-            .setMessage("Masz wersję $currentVersion. Nowe wydanie możesz pobrać z oficjalnej strony GitHub Releases.")
-            .setPositiveButton("Pobierz") { _, _ ->
+            .setMessage(
+                if (canDirectDownload) {
+                    "Masz wersję $currentVersion. Aplikacja pobierze plik APK bezpośrednio z GitHub Releases i uruchomi instalator."
+                } else {
+                    "Masz wersję $currentVersion. Nowe wydanie możesz pobrać z oficjalnej strony GitHub Releases."
+                },
+            )
+            .setPositiveButton(if (canDirectDownload) "Pobierz i zainstaluj" else "Pobierz") { _, _ ->
                 updateDialog = null
-                if (!UpdateChecker.isAllowedReleaseUrl(update.releaseUrl)) return@setPositiveButton
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl)))
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(this, "Brak aplikacji do otwarcia linku", Toast.LENGTH_SHORT).show()
+                if (canDirectDownload) {
+                    startUpdateDownload(currentVersion, update)
+                } else {
+                    openReleaseInBrowser(update.releaseUrl)
                 }
             }
             .setNeutralButton("Pomiń wersję") { _, _ ->
@@ -266,6 +284,113 @@ class MainActivity : Activity() {
             }
             .setOnCancelListener { updateDialog = null }
             .show()
+    }
+
+    private fun openReleaseInBrowser(url: String) {
+        if (!UpdateChecker.isAllowedReleaseUrl(url)) return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "Brak aplikacji do otwarcia linku", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun startUpdateDownload(currentVersion: String, update: AvailableUpdate) {
+        if (!updateDownloadRunning.compareAndSet(false, true)) return
+        updateDownloadCancelled.set(false)
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val statusText = TextView(this).apply {
+            text = "Pobieranie wersji ${update.version}…"
+            setPadding(0, 0, 0, pad / 2)
+        }
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            isIndeterminate = true
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(statusText)
+            addView(bar)
+        }
+        downloadDialog = AlertDialog.Builder(this)
+            .setTitle("Aktualizacja Karachan")
+            .setView(container)
+            .setNegativeButton("Anuluj") { _, _ ->
+                updateDownloadCancelled.set(true)
+                downloadDialog = null
+            }
+            .setCancelable(false)
+            .show()
+
+        Thread({
+            val result = try {
+                UpdateInstaller.downloadAndVerify(
+                    context = applicationContext,
+                    update = update,
+                    currentVersion = currentVersion,
+                    onProgress = { pct ->
+                        runOnUiThread {
+                            if (downloadDialog?.isShowing == true) {
+                                bar.isIndeterminate = false
+                                bar.progress = pct
+                                statusText.text = "Pobieranie wersji ${update.version}: $pct%"
+                            }
+                        }
+                    },
+                    isCancelled = { updateDownloadCancelled.get() },
+                )
+            } finally {
+                updateDownloadRunning.set(false)
+            }
+            runOnUiThread {
+                downloadDialog?.dismiss()
+                downloadDialog = null
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when (result) {
+                    is UpdateDownloadResult.Ready -> launchPendingApk(result.apkFile)
+                    UpdateDownloadResult.Cancelled -> Unit
+                    is UpdateDownloadResult.Failed -> {
+                        errorDialog?.dismiss()
+                        errorDialog = AlertDialog.Builder(this)
+                            .setTitle("Nie udało się pobrać aktualizacji")
+                            .setMessage("Powód: ${result.reason}.")
+                            .setPositiveButton("Otwórz w przeglądarce") { _, _ ->
+                                errorDialog = null
+                                openReleaseInBrowser(update.releaseUrl)
+                            }
+                            .setNegativeButton("Zamknij") { _, _ ->
+                                errorDialog = null
+                            }
+                            .setOnCancelListener { errorDialog = null }
+                            .show()
+                    }
+                }
+            }
+        }, "kara-update-download").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun launchPendingApk(apkFile: java.io.File) {
+        try {
+            val launched = UpdateInstaller.launchInstaller(this, apkFile)
+            if (launched) {
+                pendingInstallApk = null
+            } else {
+                pendingInstallApk = apkFile
+                Toast.makeText(
+                    this,
+                    "Zezwól aplikacji na instalowanie aktualizacji i wróć",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        } catch (e: Exception) {
+            pendingInstallApk = null
+            Toast.makeText(this, e.message ?: "Nie można uruchomić instalatora", Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Launcher opens the board. A karachan.org link from outside opens that exact page. */
@@ -476,6 +601,10 @@ class MainActivity : Activity() {
         super.onResume()
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         if (!webDestroyed) web.onResume()
+        val pending = pendingInstallApk
+        if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls()) {
+            launchPendingApk(pending)
+        }
     }
 
     override fun onDestroy() {
@@ -485,6 +614,9 @@ class MainActivity : Activity() {
                 backCallback = null
             }
         }
+        updateDownloadCancelled.set(true)
+        downloadDialog?.dismiss()
+        downloadDialog = null
         errorDialog?.dismiss()
         errorDialog = null
         updateDialog?.dismiss()

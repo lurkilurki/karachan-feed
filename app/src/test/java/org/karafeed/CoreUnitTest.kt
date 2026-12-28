@@ -41,11 +41,19 @@ class CoreUnitTest {
     @Test
     fun updateChecker_extractTagFromLocation() {
         assertEquals(
-            "2.14" to "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.14",
+            Triple(
+                "2.14",
+                "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.14",
+                "https://github.com/lurkilurki/karachan-feed/releases/download/v2.14/karachan-feed-2.14.apk",
+            ),
             UpdateChecker.extractTagFromLocation("https://github.com/lurkilurki/karachan-feed/releases/tag/v2.14"),
         )
         assertEquals(
-            "2.15" to "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.15",
+            Triple(
+                "2.15",
+                "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.15",
+                "https://github.com/lurkilurki/karachan-feed/releases/download/v2.15/karachan-feed-2.15.apk",
+            ),
             UpdateChecker.extractTagFromLocation("/lurkilurki/karachan-feed/releases/tag/v2.15"),
         )
         assertNull(UpdateChecker.extractTagFromLocation("/lurkilurki/karachan-feed/releases/tag/../v2.15"))
@@ -53,6 +61,25 @@ class CoreUnitTest {
         assertNull(UpdateChecker.extractTagFromLocation("https://evil.example/lurkilurki/karachan-feed/releases/tag/v2.14"))
         assertNull(UpdateChecker.extractTagFromLocation("https://github.com/lurkilurki/karachan-feed/releases/tag/nightly"))
         assertNull(UpdateChecker.extractTagFromLocation(null))
+    }
+
+    @Test
+    fun updateChecker_apkUrlAndDigestValidation() {
+        val validUrl = "https://github.com/lurkilurki/karachan-feed/releases/download/v2.16/karachan-feed-2.16.apk"
+        assertTrue(UpdateChecker.isAllowedApkUrl(validUrl))
+        assertFalse(UpdateChecker.isAllowedApkUrl("http://github.com/lurkilurki/karachan-feed/releases/download/v2.16/karachan-feed-2.16.apk"))
+        assertFalse(UpdateChecker.isAllowedApkUrl("https://github.com/lurkilurki/karachan-feed/releases/download/v2.16/app.zip"))
+        assertFalse(UpdateChecker.isAllowedApkUrl("https://github.com/other/karachan-feed/releases/download/v2.16/app.apk"))
+        assertFalse(UpdateChecker.isAllowedApkUrl("https://objects.githubusercontent.com/abc/file.apk", allowCdn = false))
+        assertTrue(UpdateChecker.isAllowedApkUrl("https://objects.githubusercontent.com/abc/file.apk", allowCdn = true))
+        assertTrue(UpdateChecker.isAllowedApkUrl("https://release-assets.githubusercontent.com/abc/file.apk", allowCdn = true))
+        assertFalse(UpdateChecker.isAllowedApkUrl("https://evil.example/file.apk", allowCdn = true))
+
+        val hash = "a".repeat(64)
+        assertEquals(hash, UpdateChecker.parseSha256Digest("sha256:$hash"))
+        assertEquals(hash, UpdateChecker.parseSha256Digest("SHA256:${hash.uppercase()}"))
+        assertNull(UpdateChecker.parseSha256Digest("md5:1234"))
+        assertNull(UpdateChecker.parseSha256Digest("sha256:short"))
     }
 
     @Test
