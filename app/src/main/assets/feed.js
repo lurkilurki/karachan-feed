@@ -231,6 +231,18 @@
       close: [
         el('path', { d: 'M18 6 6 18M6 6l12 12' }),
       ],
+      trash: [
+        el('path', { d: 'M4 7h16' }),
+        el('path', { d: 'M9 7V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V7' }),
+        el('path', { d: 'M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7' }),
+      ],
+      shuffle: [
+        el('path', { d: 'M16 4h4v4' }),
+        el('path', { d: 'M4 18 20 4' }),
+        el('path', { d: 'M20 16v4h-4' }),
+        el('path', { d: 'M15 15l5 5' }),
+        el('path', { d: 'M4 6l5 5' }),
+      ],
     };
     const nodes = shapes[name] || [];
     if (name === 'bookmark') svg.dataset.fillMark = '1';
@@ -490,9 +502,29 @@
     .row { padding: 12px 16px; border-bottom: 1px var(--line-style, solid) var(--line); content-visibility: auto; contain-intrinsic-size: auto 150px; }
     .row.target { background: var(--mark); }
     .posts h3 { padding: 18px 16px 4px; color: var(--dim); font-size: 14px; }
-    .board { display: block; width: 100%; padding: 0 16px; text-align: left; font-weight: 400; }
+    .board { display: flex; align-items: center; gap: 10px; width: calc(100% - 24px); min-height: 48px; margin: 0 12px 6px;
+             padding: 8px 12px; border-radius: 12px; background: rgba(0, 22, 34, 0.72); border: 1px solid rgba(0, 118, 154, 0.25);
+             text-align: left; font-size: 14px; font-weight: 500; color: #eef6fa; }
     .board[hidden] { display: none; }
-    .board b { display: inline-block; min-width: 64px; }
+    .board[aria-current] { background: rgba(0, 94, 126, 0.36); border-color: rgba(0, 200, 255, 0.55); color: #fff; text-decoration: none; }
+    .board .board-pill { min-width: 52px; justify-content: center; flex-shrink: 0; }
+    .board::after { content: '›'; margin-left: auto; color: var(--dim); font-size: 18px; line-height: 1; }
+    .fav-hint { padding: 10px 16px 6px; color: var(--dim); font-size: 12px; }
+    .fav-list { display: flex; flex-direction: column; gap: 10px; padding: 6px 12px 24px; }
+    .fav-card { border-radius: 14px; background: rgba(0, 22, 34, 0.88); border: 1px solid rgba(0, 118, 154, 0.36);
+                overflow: hidden; contain: content; transition: border-color 160ms ease, background 160ms ease; }
+    .fav-card.confirm { border-color: rgba(255, 77, 109, 0.72); background: rgba(34, 10, 18, 0.65); }
+    .fav-main { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; min-height: 0;
+                padding: 12px 14px; text-align: left; font-weight: 400; color: #eef6fa; }
+    .fav-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .fav-top .chev { color: var(--dim); font-size: 18px; line-height: 1; }
+    .fav-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+                 font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; color: #eef6fa; }
+    .fav-actions { display: flex; gap: 8px; padding: 0 12px 12px; }
+    .fav-actions button { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border-radius: 10px;
+                          display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; font-weight: 600; }
+    .fav-del { background: #ff4d6d; color: #fff; }
+    .fav-cancel { background: rgba(0, 26, 38, 0.9); border: 1px solid var(--line); color: var(--fg); }
     .thumb { position: relative; width: 130px; height: 130px; margin: 8px 8px 0 0; padding: 0; border-radius: 10px; overflow: hidden; background: #8883; }
     .thumb img { width: 100%; height: 100%; object-fit: cover; }
     .thumb span { position: absolute; left: 6px; bottom: 6px; padding: 1px 6px; border-radius: 6px; background: #000a; color: #fff; font-size: 12px; }
@@ -509,8 +541,9 @@
             border-radius: 12px; background: var(--chip); color: var(--fg); font: 16px sans-serif; }
     .find { -webkit-user-select: text; user-select: text; }
     .find::placeholder { color: var(--dim); }
-    .message { position: absolute; top: 0; right: 0; bottom: 0; left: 0; padding: 64px 24px 24px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+    .message { position: absolute; top: 0; right: 0; bottom: 0; left: 0; padding: 64px 24px 24px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
     .message > :first-child { margin-top: auto; } .message > :last-child { margin-bottom: auto; }
+    .message > button:not(.primary) { background: rgba(0, 22, 34, 0.85); border: 1px solid rgba(0, 118, 154, 0.55); border-radius: 12px; color: #eef6fa; }
     .primary { background: var(--accent); color: var(--on-accent); border-radius: 12px; }
     .scrub { position: absolute; top: 58px; left: 12px; right: 12px; z-index: 3; display: flex; align-items: center; gap: 8px;
              padding: 4px 8px; border-radius: 12px; background: var(--chip); }
@@ -862,7 +895,7 @@
     if (thumb) el.dataset.thumb = thumb;
     const box = make('div', { className: 'slide' });
     if (thumb) {
-      const bg = make('img', { className: 'slide-bg', alt: '' });
+      const bg = make('img', { className: 'slide-bg', alt: '', decoding: 'async' });
       bg.setAttribute('aria-hidden', 'true');
       bg.dataset.bgSrc = thumb;
       bg.onload = () => bg.classList.add('ready');
@@ -1041,6 +1074,7 @@
     }
     const threadKey = post.markThread || post.thread;
     if (threadKey) {
+      el.dataset.favKey = `${threadKey}|${post.id}`;
       const marked = () => loadBooks().some(b => b.thread === threadKey && b.id === post.id);
       if (marked()) el.dataset.fav = '1';
       const showHeart = (added, x, y) => {
@@ -1866,8 +1900,10 @@
 
   function openBoardList(board) {
     const pick = name => goBack(() => showBoard(name));
-    const row = (name, code, title) => {
-      const el = make('button', { className: 'board', onclick: () => pick(name) }, make('b', {}, code), title);
+    const row = (name, code, title, isRandom = false) => {
+      const badge = make('span', { className: 'board-pill' }, isRandom ? svgIcon('shuffle', 14) : code);
+      const el = make('button', { className: 'board', onclick: () => pick(name) },
+        badge, make('span', {}, title));
       if (name === board) el.setAttribute('aria-current', 'page');
       return el;
     };
@@ -1893,7 +1929,7 @@
         heading.hidden = Boolean(q) && !any;
       }
     });
-    list.append(find, row(RANDOM, '🎲', nsfwMode === 'show' ? 'Losowe posty ze wszystkich działów' : 'Losowe posty (bez ukrytych NSFW)'));
+    list.append(find, row(RANDOM, '', nsfwMode === 'show' ? 'Losowe posty ze wszystkich działów' : 'Losowe posty (bez ukrytych NSFW)', true));
     for (const [group, boards] of Object.entries(GROUPS)) {
       const visibleBoards = Object.entries(boards).filter(([name]) => !isBlockedBoard(name));
       if (!visibleBoards.length) continue;
@@ -2125,7 +2161,7 @@
       if (!root.querySelector('.layer') && current) showBoard(isBlockedBoard(board) ? RANDOM : board);
     };
     const layer = make('div', { className: 'layer shade' }, make('section', { className: 'sheet' },
-      make('header', {}, make('strong', {}, 'Widok'), make('button', { className: 'close-btn', ariaLabel: 'Zamknij', onclick: () => goBack(flush) }, svgIcon('close', 20))), body));
+      make('header', {}, make('strong', {}, 'Ustawienia'), make('button', { className: 'close-btn', ariaLabel: 'Zamknij', onclick: () => goBack(flush) }, svgIcon('close', 20))), body));
     layer.onclick = event => { if (event.target === layer) goBack(flush); };
     layer.skipSave = () => dirty;
     layer.cleanup = () => {
@@ -2136,27 +2172,114 @@
   }
 
   function openBooks() {
-    const books = loadBooks();
-    const visibleBooks = books.filter(item => {
-      const b = item.board || boardOfThread(item.thread);
-      return !isBlockedBoard(b) && !(nsfwMode !== 'show' && NSFW_TEXT_RE.test(item.title || ''));
-    });
-    const hiddenBooks = books.length - visibleBooks.length;
+    const titleEl = make('strong', {}, 'Ulubione');
     const list = make('div', { className: 'posts' });
-    if (!visibleBooks.length) {
-      list.append(make('div', { className: 'row' },
-        hiddenBooks > 0 ? `Brak widocznych zakładek (ukryto NSFW: ${hiddenBooks}).` : 'Brak zakładek.'));
-    } else if (hiddenBooks > 0) {
-      list.append(make('div', { className: 'note' }, `Ukryto zakładek NSFW: ${hiddenBooks}`));
-    }
-    for (const item of visibleBooks) {
-      const label = item.title || item.id || 'Wątek';
-      list.append(make('button', {
-        className: 'board',
-        onclick: () => goBack(() => openThread({ id: item.id, thread: item.thread, board: item.board }, item.id)),
-      }, make('b', {}, item.board ? `/${item.board}/` : '★'), label));
-    }
-    openSheet('Zakładki', list);
+    let activeConfirm = null;
+    const closeConfirm = () => {
+      if (!activeConfirm) return;
+      activeConfirm.card.classList.remove('confirm');
+      activeConfirm.bar.remove();
+      activeConfirm = null;
+    };
+    const render = () => {
+      activeConfirm = null;
+      const books = loadBooks();
+      const visibleBooks = books.filter(item => {
+        const b = item.board || boardOfThread(item.thread);
+        return !isBlockedBoard(b) && !(nsfwMode !== 'show' && NSFW_TEXT_RE.test(item.title || ''));
+      });
+      const hiddenBooks = books.length - visibleBooks.length;
+      titleEl.textContent = visibleBooks.length ? `Ulubione (${visibleBooks.length})` : 'Ulubione';
+      const nodes = [];
+      if (!visibleBooks.length) {
+        nodes.push(make('div', { className: 'row' },
+          hiddenBooks > 0 ? `Brak widocznych zakładek (ukryto NSFW: ${hiddenBooks}).` : 'Brak ulubionych. Kliknij dwa razy na posta, aby go dodać.'));
+      } else {
+        if (hiddenBooks > 0) nodes.push(make('div', { className: 'note' }, `Ukryto zakładek NSFW: ${hiddenBooks}`));
+        nodes.push(make('div', { className: 'fav-hint' }, 'Przytrzymaj wpis, aby usunąć z ulubionych'));
+        const wrap = make('div', { className: 'fav-list' });
+        for (const item of visibleBooks) {
+          const boardLabel = item.board ? `/${item.board}/` : '★';
+          const textLabel = item.title || item.id || 'Wątek';
+          const cardEl = make('div', { className: 'fav-card' });
+          let pressTimer = 0;
+          let pressStart = null;
+          let longPressed = false;
+          const openConfirm = () => {
+            if (activeConfirm?.card === cardEl) return;
+            closeConfirm();
+            buzz();
+            const delBtn = make('button', {
+              type: 'button',
+              className: 'fav-del',
+              onclick: () => {
+                const updated = loadBooks().filter(b => !(b.thread === item.thread && b.id === item.id));
+                storeBooks(updated);
+                const key = `${item.thread}|${item.id}`;
+                root.querySelectorAll('.card').forEach(c => { if (c.dataset.favKey === key) delete c.dataset.fav; });
+                showNotice('Usunięto z ulubionych');
+                render();
+              },
+            }, svgIcon('trash', 16), 'Usuń');
+            const cancelBtn = make('button', {
+              type: 'button',
+              className: 'fav-cancel',
+              onclick: () => closeConfirm(),
+            }, 'Anuluj');
+            const bar = make('div', { className: 'fav-actions' }, delBtn, cancelBtn);
+            cardEl.classList.add('confirm');
+            cardEl.append(bar);
+            activeConfirm = { card: cardEl, bar };
+          };
+          const mainBtn = make('button', {
+            type: 'button',
+            className: 'fav-main',
+            onclick: () => {
+              if (longPressed) { longPressed = false; return; }
+              if (activeConfirm?.card === cardEl) { closeConfirm(); return; }
+              goBack(() => openThread({ id: item.id, thread: item.thread, board: item.board }, item.id));
+            },
+          },
+          make('div', { className: 'fav-top' },
+            make('span', { className: 'board-pill' }, boardLabel),
+            make('span', { className: 'chev' }, '›')),
+          make('div', { className: 'fav-title' }, textLabel));
+          const cancelTimer = () => { clearTimeout(pressTimer); pressTimer = 0; pressStart = null; };
+          mainBtn.addEventListener('touchstart', event => {
+            if (event.touches.length !== 1) { cancelTimer(); return; }
+            const t = event.touches[0];
+            pressStart = { x: t.clientX, y: t.clientY };
+            longPressed = false;
+            clearTimeout(pressTimer);
+            pressTimer = setTimeout(() => {
+              pressTimer = 0;
+              longPressed = true;
+              openConfirm();
+            }, 480);
+          }, { passive: true });
+          mainBtn.addEventListener('touchmove', event => {
+            if (!pressStart || !event.touches.length) return;
+            const t = event.touches[0];
+            if (Math.hypot(t.clientX - pressStart.x, t.clientY - pressStart.y) > 10) cancelTimer();
+          }, { passive: true });
+          mainBtn.addEventListener('touchend', cancelTimer, { passive: true });
+          mainBtn.addEventListener('touchcancel', cancelTimer, { passive: true });
+          mainBtn.addEventListener('contextmenu', event => {
+            event.preventDefault();
+            openConfirm();
+          });
+          cardEl.append(mainBtn);
+          wrap.append(cardEl);
+        }
+        nodes.push(wrap);
+      }
+      replace(list, ...nodes);
+    };
+    render();
+    const layer = make('div', { className: 'layer shade' }, make('section', { className: 'sheet' },
+      make('header', {}, titleEl, make('button', { className: 'close-btn', ariaLabel: 'Zamknij', onclick: () => goBack() }, svgIcon('close', 20))), list));
+    layer.onclick = event => { if (event.target === layer) goBack(); };
+    openLayer(layer);
   }
 
   // readyDoc is the already loaded page number startPage of the board.

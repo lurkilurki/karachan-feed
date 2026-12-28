@@ -552,13 +552,25 @@ try {
   await restart('/s/', `sessionStorage.karaBoard = 's'`);
   assert.deepEqual(await js(`all('article').slice(0, 3).map(a => a.dataset.fav === '1')`), [false, true, false]);
   await js(`click('Zakładki')`);
-  await until(`all('.layer .board').length === 1`);
-  await js(`all('.layer .board')[0].click()`);
+  await until(`all('.layer .fav-card').length === 1`);
+  await new Promise(done => setTimeout(done, 350));
+  await shot('26-ulubione-v222.png');
+  await js(`all('.layer .fav-main')[0].click()`);
   await until(`all('.row').length === 3 && root.querySelector('.target .meta').textContent.endsWith('2')`);
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
-  await dblTap(1);
-  await until(`localStorage.karaBookmarks === '[]' && !all('article')[1].dataset.fav`);
+  // Long-press inside Ulubione reveals inline delete confirmation without opening the thread.
+  await js(`click('Zakładki')`);
+  await until(`all('.layer .fav-card').length === 1`);
+  await new Promise(done => setTimeout(done, 350));
+  await js(`all('.layer .fav-main')[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  await until(`root.querySelector('.fav-del')`);
+  await shot('27-ulubione-delete.png');
+  await js(`click('Usuń')`);
+  await until(`localStorage.karaBookmarks === '[]' && all('.layer .fav-card').length === 0`);
+  assert.ok(!(await js(`all('article')[1].dataset.fav`)), 'deleting from Ulubione clears card favorite marker');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
 
   // Every filter shows only its own kind of post.
   const kinds = `all('article').map(a => a.querySelector('.slide video') ? 'video' : a.querySelector('.slide img:not(.slide-bg)') ? 'image' : 'text').join()`;
@@ -1070,7 +1082,7 @@ try {
   await until(`root.textContent.includes('Ukryto zakładek NSFW: 1')`);
   assert.ok(!(await js(`root.querySelector('.layer').textContent.includes('ukryty s')`)), 'bookmark from /s/ hidden');
   // Opening a thread whose OP is NSFW (subject 18+) blocks the entire thread.
-  await js(`all('.layer .board')[0].click()`);
+  await js(`all('.layer .fav-main')[0].click()`);
   await until(`root.querySelector('.posts')?.textContent.includes('został ukryty przez filtr NSFW')`);
   assert.ok(!(await js(`root.querySelector('.posts').textContent.includes('odpowiedz w watku 18+')`)), 'NSFW OP thread replies not shown');
   await js(`history.back()`);
