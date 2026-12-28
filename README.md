@@ -40,7 +40,6 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 - Powiększanie obrazków i wideo dwoma palcami.
 - Wbudowane odtwarzanie wideo, przewijanie (scrubbing) oraz prędkości 1×, 1.5× i 2×; dłuższe przytrzymanie prawej połowy ekranu przyspiesza film do 1.5× do puszczenia palca.
 - Zapisywanie jednego lub wszystkich plików z posta do galerii Androida, z postępem i wykrywaniem duplikatów (w obrębie plików zapisanych przez bieżącą instalację — scoped storage).
-- Udostępnianie linków (z panelu wątku).
 
 ### Zachowanie aplikacji
 - Dwa motywy z karachan.org w nowoczesnej wersji: `Roach` (domyślny, jasny) i `Stars` (ciemny), do wyboru w **Ustawienia → Motyw**; pionowa orientacja i integracja z przyciskiem Wstecz w Androidzie.
@@ -50,7 +49,7 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 
 ## Budowanie
 
-Wymagania: JDK 21, Android SDK Platform 36 oraz Android SDK build tools dostępne dla Gradle. Do działania aplikacji na telefonie wymagany jest Android 10+ (API 29) z aktualnym **Android System WebView** (Chromium 84+; WebView bez `DOCUMENT_START_SCRIPT` działają bez zapisywania mediów, systemowego udostępniania, wibracji, skrótu do ustawień linków i ręcznego sprawdzania aktualizacji).
+Wymagania: JDK 21, Android SDK Platform 36 oraz Android SDK build tools dostępne dla Gradle. Do działania aplikacji na telefonie wymagany jest Android 10+ (API 29) z aktualnym **Android System WebView** (Chromium 84+; WebView bez `DOCUMENT_START_SCRIPT` działają bez zapisywania mediów, wibracji, skrótu do ustawień linków i ręcznego sprawdzania aktualizacji).
 
 ```sh
 ./gradlew --no-daemon assembleDebug
@@ -71,7 +70,7 @@ Bez nich build release jest podpisywany lokalnym kluczem debug, co wystarcza do 
 
 Zestaw testów uruchamia faktyczny plik `feed.js` w headless Chrome na lokalnym, syntetycznym dziale. Obejmuje m.in.:
 - parsowanie i renderowanie feedu, nawigację, historię oraz gesty dotykowe,
-- leniwe ładowanie mediów, mostki zapisywania/udostępniania, tryb offline i ograniczony rozmiar cache,
+- leniwe ładowanie mediów, mostek zapisywania, tryb offline i ograniczony rozmiar cache,
 - zakładki, filtry widoku, tryb ochrony NSFW i rozmywanie mediów, ukrywanie obejrzanych, prędkość wideo i wyrównanie slajdów w przeglądarce wieloplikowej,
 - zrównoważone losowanie/filtrowanie/mieszanie w `Losowe`, ochronę przed powtórkami po odświeżeniu oraz odzyskiwanie pozycji po linku, wygaśnięciu sprawdzenia przeglądarki lub restarcie.
 

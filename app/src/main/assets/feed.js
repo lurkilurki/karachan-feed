@@ -19,7 +19,6 @@
   const _host = hostBridge && {
     toast: hostBridge.toast.bind(hostBridge),
     haptic: hostBridge.haptic.bind(hostBridge),
-    share: hostBridge.share.bind(hostBridge),
     openLinkSettings: hostBridge.openLinkSettings.bind(hostBridge),
     setTheme: hostBridge.setTheme.bind(hostBridge),
     checkUpdates: typeof hostBridge.checkUpdates === 'function' ? hostBridge.checkUpdates.bind(hostBridge) : null,
@@ -216,10 +215,6 @@
       loading: [
         el('circle', { cx: 12, cy: 12, r: 8, opacity: 0.3 }),
         el('path', { d: 'M20 12a8 8 0 0 0-8-8' }),
-      ],
-      link: [
-        el('path', { d: 'M10 14a4.5 4.5 0 0 0 6.4 0l2.8-2.8a4.5 4.5 0 0 0-6.4-6.4L11.2 6.4' }),
-        el('path', { d: 'M14 10a4.5 4.5 0 0 0-6.4 0l-2.8 2.8a4.5 4.5 0 0 0 6.4 6.4l1.6-1.6' }),
       ],
       heart: [
         el('path', { d: 'M12 20.4s-7.4-4.7-9.3-9C1.1 7.7 3.2 4.5 6.8 4.5c2 0 3.7 1 5.2 2.9 1.5-1.9 3.2-2.9 5.2-2.9 3.6 0 5.7 3.2 4.1 6.9-1.9 4.3-9.3 9-9.3 9Z' }),
@@ -904,20 +899,6 @@
     try { _host.haptic(SAVE_TOKEN); } catch { /* bridge gone */ }
   }
 
-  function shareLink(url) {
-    if (hostReady) {
-      try { _host.share(SAVE_TOKEN, url); buzz(); return; } catch { /* fall through */ }
-    }
-    navigator.clipboard?.writeText(url).catch(() => {});
-  }
-
-  function postUrl(post) {
-    const threadUrl = post?.thread ? safeUrl(post.thread) : null;
-    if (!isHttpUrl(threadUrl) || !isSameOrigin(threadUrl)) return post?.share || '';
-    const base = threadUrl.href.split('#')[0];
-    return post.id ? `${base}#p${post.id}` : base;
-  }
-
   function slide(url, thumb) {
     const isVideo = isVideoUrl(url);
     const el = isVideo
@@ -1581,10 +1562,6 @@
         posts.forEach((p, idx) => {
           const row = make('div', { className: 'row' }, make('div', { className: 'meta' }, `${p.time} · ${p.id}`));
           if (p.html) row.append(postText(p, jump));
-          const href = postUrl(p);
-          if (href) row.append(make('div', { className: 'tools' }, make('button', {
-            onclick: event => { if (event.isTrusted) shareLink(href); },
-          }, svgIcon('link', 14), 'Link')));
           for (const [url, thumb] of p.files) {
             const tile = make('button', { className: 'thumb', onclick: () => openViewer(newestFirst ? [...posts].reverse() : posts, p, url, jump) },
               thumb ? make('img', { loading: 'lazy', src: thumb, alt: 'Miniatura' }) : 'Plik');
@@ -1612,7 +1589,7 @@
   }
 
   function openViewer(posts, start, url, jump) {
-    const withMedia = posts.filter(p => p.files.size && !isNsfwPost(p)).map(p => ({ ...p, share: postUrl(p), markThread: p.thread, thread: '', onRef: jump }));
+    const withMedia = posts.filter(p => p.files.size && !isNsfwPost(p)).map(p => ({ ...p, markThread: p.thread, thread: '', onRef: jump }));
     const startIdx = withMedia.findIndex(p => p.id === start.id);
     if (startIdx < 0) return;
     const viewer = makeFeed();

@@ -580,7 +580,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Page-driven share sheet, vibration, and confirmation. Same token rule as MediaSaver. */
+    /** Page-driven vibration, confirmation, theme, updates, and link settings. Same token rule as MediaSaver. */
     inner class Host {
         private val tokenBytes = saveToken.toByteArray(Charsets.UTF_8)
         private var lastToast = 0L
@@ -647,27 +647,6 @@ class MainActivity : Activity() {
                     startActivity(Intent(action, Uri.parse("package:$packageName")))
                 } catch (_: ActivityNotFoundException) {
                     Toast.makeText(this@MainActivity, "Brak tego ekranu w ustawieniach telefonu", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-
-        @JavascriptInterface
-        fun share(token: String, url: String) {
-            if (!valid(token) || url.length > 2_000) return
-            val clean = url.trim()
-            if (clean.contains('\u0000') || clean.contains('\n') || clean.contains('\r')) return
-            val uri = Uri.parse(clean)
-            if (!isSite(uri)) return
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, uri.toString())
-                }
-                try {
-                    startActivity(Intent.createChooser(send, "Udostępnij"))
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(this@MainActivity, "Brak aplikacji do udostępnienia", Toast.LENGTH_SHORT).show()
                 }
             }
         }

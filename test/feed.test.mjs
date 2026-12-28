@@ -164,7 +164,7 @@ try {
       begin: (t, name) => { saved.name = name; begun.push(name); return 1; }, append: (t, id, b64) => { saved.data += atob(b64); return true; },
       finish: (t, id, ok) => { saved.ok = ok; if (ok) gallery.push(saved.name); return ok; } };
     window.hostCalls = [];
-    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'share', 'openLinkSettings', 'checkUpdates', 'setTheme'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
+    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'openLinkSettings', 'checkUpdates', 'setTheme'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
     ${testJs}\n${testJs}` });
   await send('Page.navigate', { url: `${origin}/s/` });
 
@@ -373,7 +373,7 @@ try {
     await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y, id: 0 }] });
     await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
-  // No clutter chips on feed cards (Kopiuj / Link / Zakładka removed); share lives inside threads.
+  // No clutter chips on feed cards or thread replies (Kopiuj / Link / Zakładka removed).
   assert.ok(!(await js(`all('article .tools button').length > 0`)), 'feed card bottom tools removed');
   assert.ok(!(await js(`all('button').some(b => b.textContent === 'Kopiuj')`)), 'copy button removed');
   // Sound is always on, even if an earlier version stored it as off, and there is no button for it.
@@ -385,14 +385,8 @@ try {
   const order = `all('.row .meta').map(m => m.textContent.split(' · ')[1]).join()`;
   await until(`${order} === '1,2,4'`);
   await new Promise(done => setTimeout(done, 350));
-  // Sharing from inside a thread needs a real tap, and hands over the post's address.
-  await js(`(() => { hostCalls.length = 0; root.querySelector('.row .tools button').click(); })()`);
-  assert.equal(await js(`hostCalls.length`), 0, 'a script cannot share');
-  const sharePt = await js(`(() => { const r = root.querySelector('.row .tools button').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: sharePt.x, y: sharePt.y, id: 0 }] });
-  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await until(`hostCalls.some(c => c[0] === 'share')`);
-  assert.match(await js(`hostCalls.find(c => c[0] === 'share')[1]`), /\/s\/res\/\d+\.html#p\d+/);
+  assert.ok(!(await js(`all('.row .tools button').length > 0`)), 'thread reply link/share buttons removed');
+  assert.ok(!(await js(`all('.row button').some(b => b.textContent.includes('Link'))`)), 'no Link button in replies');
   assert.equal(await js(`root.querySelector('.posts').scrollTop`), 0, 'a thread opens at its first post');
   assert.ok(await js(`root.querySelector('.target .meta').textContent.endsWith('2')`), 'the post it was opened from is marked');
   await js(`click('Najstarsze')`);
