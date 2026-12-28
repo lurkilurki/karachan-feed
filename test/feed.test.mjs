@@ -1016,6 +1016,7 @@ try {
   // 3. Overboard /*/ filters /s/, /g/, and NSFW-tagged posts while keeping casual profanity.
   await js(`click('/*/')`);
   await until(`all('article').length > 0 && root.textContent.includes('normalny post z tech')`);
+  await shot('24-feed-v219.png');
   const overText = await js(`all('article .text').map(t => t.textContent).join(' | ')`);
   assert.ok(overText.includes('normalny post z tech'), 'SFW post kept');
   assert.ok(overText.includes('chuj i kutas'), 'casual profanity without NSFW marker not falsely hidden');

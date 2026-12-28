@@ -168,6 +168,70 @@
     el.append(...children);
     return el;
   };
+  const svgIcon = (name, size = 22) => {
+    const NS = 'http://www.w3.org/2000/svg';
+    const el = (tag, attrs = {}) => {
+      const node = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+      return node;
+    };
+    const svg = el('svg', {
+      viewBox: '0 0 24 24',
+      width: size,
+      height: size,
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 2,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true',
+    });
+    const shapes = {
+      download: [
+        el('path', { d: 'M12 4v11' }),
+        el('path', { d: 'M7.5 10.5 12 15l4.5-4.5' }),
+        el('path', { d: 'M5 19h14' }),
+      ],
+      downloadAll: [
+        el('path', { d: 'M12 3v9' }),
+        el('path', { d: 'M8.5 8.5 12 12l3.5-3.5' }),
+        el('path', { d: 'M5 15.5h14' }),
+        el('path', { d: 'M7 19.5h10' }),
+      ],
+      thread: [
+        el('path', { d: 'M20 12c0 4.1-3.6 7.5-8 7.5-1.3 0-2.6-.3-3.7-.8L4 20l1.2-3.5C4.4 15.2 4 13.7 4 12c0-4.1 3.6-7.5 8-7.5s8 3.4 8 7.5Z' }),
+        el('path', { d: 'M8.5 12h.01M12 12h.01M15.5 12h.01', 'stroke-width': 2.4 }),
+      ],
+      refresh: [
+        el('path', { d: 'M20 12a8 8 0 1 1-2.3-5.6L20 8.5' }),
+        el('path', { d: 'M20 4v4.5h-4.5' }),
+      ],
+      check: [el('path', { d: 'm5 12.5 4.5 4.5L19 7.5' })],
+      warn: [
+        el('path', { d: 'M12 4 3 19.5h18L12 4Z' }),
+        el('path', { d: 'M12 10v4.5M12 17h.01' }),
+      ],
+      loading: [
+        el('circle', { cx: 12, cy: 12, r: 8, opacity: 0.3 }),
+        el('path', { d: 'M20 12a8 8 0 0 0-8-8' }),
+      ],
+      copy: [
+        el('rect', { x: 9, y: 9, width: 11, height: 11, rx: 2 }),
+        el('path', { d: 'M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1' }),
+      ],
+      link: [
+        el('path', { d: 'M10 14a4.5 4.5 0 0 0 6.4 0l2.8-2.8a4.5 4.5 0 0 0-6.4-6.4L11.2 6.4' }),
+        el('path', { d: 'M14 10a4.5 4.5 0 0 0-6.4 0l-2.8 2.8a4.5 4.5 0 0 0 6.4 6.4l1.6-1.6' }),
+      ],
+      bookmark: [
+        el('path', { d: 'M6 4.5h12v16l-6-4-6 4v-16Z' }),
+      ],
+    };
+    const nodes = shapes[name] || [];
+    if (name === 'bookmark') svg.dataset.fillMark = '1';
+    svg.append(...nodes);
+    return svg;
+  };
   const button = (label, onclick, className = '') => make('button', { onclick, className }, label);
   const domParser = new _DOMParser();
 
@@ -318,12 +382,13 @@
     .slide { position: relative; flex: 0 0 100%; width: 100%; height: 100%; scroll-snap-align: start; }
     .slide > img, .slide > video { display: block; width: 100%; height: 100%; object-fit: contain; background: center / contain no-repeat; }
     .problem { position: absolute; top: 40%; right: 24px; left: 24px; text-align: center; background: var(--solid); padding: 12px; border-radius: 12px; }
-    .info { position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 84px 20px 16px; pointer-events: none;
-            background: linear-gradient(transparent, var(--solid) 50px); text-shadow: 0 0 4px var(--bg); }
+    .info { position: absolute; left: 0; right: 0; bottom: 0; padding: 52px 86px 18px 16px; pointer-events: none;
+            background: linear-gradient(transparent, rgba(0, 6, 12, 0.86) 44px, rgba(0, 6, 12, 0.96)); text-shadow: 0 1px 3px #000; }
     .info > * { pointer-events: auto; }
-    .info.is-open { background: linear-gradient(transparent, var(--solid) 40px); }
-    .meta { color: var(--dim); font-size: 13px; }
-    .text { overflow-wrap: anywhere; }
+    .info.is-open { background: linear-gradient(transparent, rgba(0, 6, 12, 0.92) 36px, rgba(0, 6, 12, 0.98)); }
+    .meta { color: #b7ccd8; font-size: 13px; font-weight: 500; margin-bottom: 4px; }
+    .text { overflow-wrap: anywhere; color: #f0f5f8; }
+    .info .caption .text { font-size: 15px; line-height: 1.42; }
     .message .text, .text pre, .text code { white-space: pre-wrap; }
     .text code, .text pre { background: #8883; font-family: monospace; }
     .spoiler { background: var(--spoiler-bg); color: transparent !important; text-shadow: none; text-decoration: none !important; border-radius: 3px; }
@@ -344,22 +409,28 @@
     .big .caption .text { -webkit-line-clamp: 12; }
     .caption.open .text { display: block; }
     .info .caption.open .text { max-height: 60vh; overflow-y: auto; }
-    .more { min-height: 36px; padding: 0; align-self: flex-start; color: var(--dim); font-size: 14px; }
+    .more { min-height: 36px; padding: 0; align-self: flex-start; color: #8deeff; font-size: 13px; font-weight: 600; }
     .big { position: absolute; top: 64px; right: 0; bottom: 90px; left: 0; padding: 0 84px 0 20px; display: flex; overflow: hidden; font-size: 22px; }
     .big.is-open { overflow-y: auto; }
     /* Folded text also shrinks to a low screen, so that its button stays visible. */
     .big .caption:not(.open) { display: flex; flex-direction: column; max-height: 100%; }
     .big .caption:not(.open) .text { min-height: 0; }
     .big > * { margin: auto 0; width: 100%; }
-    .rail { position: absolute; right: 6px; bottom: 28px; display: flex; flex-direction: column; gap: 10px; }
-    .rail button { width: 68px; min-height: 60px; padding: 4px; border-radius: 14px; background: var(--chip); font-size: 12px; }
-    .rail b { display: block; font-size: 22px; line-height: 1.2; }
+    .rail { position: absolute; right: 8px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; }
+    .rail button { width: 68px; min-height: 62px; padding: 8px 4px; border-radius: 16px; display: flex; flex-direction: column;
+                   align-items: center; justify-content: center; gap: 4px; background: rgba(0, 18, 28, 0.88);
+                   border: 1px solid rgba(0, 118, 154, 0.55); color: #eef6fa; font-size: 12px; font-weight: 600;
+                   backdrop-filter: blur(6px); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45); }
+    .rail button svg { display: block; flex-shrink: 0; }
     .green { color: var(--green); }
     .ref { min-width: 0; min-height: 32px; padding: 8px 2px; color: var(--ref); font: inherit; text-align: left; overflow-wrap: anywhere; display: inline-block; }
-    nav { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: safe center; overflow-x: auto; scrollbar-width: none;
-          color: var(--dim); background: linear-gradient(var(--solid) 70%, transparent); text-shadow: 0 0 4px var(--bg); }
-    nav button { flex-shrink: 0; min-width: 40px; font-size: clamp(13px, 4vw, 17px); padding: 0 clamp(5px, 2vw, 10px); white-space: nowrap; }
-    [aria-current] { color: var(--fg); text-decoration: underline 3px; text-underline-offset: 8px; }
+    nav { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: safe center; align-items: center;
+          overflow-x: auto; scrollbar-width: none; color: #d6e6ee; padding: 0 4px;
+          background: rgba(0, 12, 20, 0.90); backdrop-filter: blur(8px); border-bottom: 1px solid rgba(0, 94, 126, 0.45); }
+    nav button { flex-shrink: 0; min-width: 40px; min-height: 48px; display: inline-flex; align-items: center; justify-content: center;
+                 font-size: clamp(13px, 3.6vw, 15px); font-weight: 600; padding: 0 clamp(6px, 2vw, 10px); white-space: nowrap; }
+    nav button svg { display: block; }
+    [aria-current] { color: #fff; text-decoration: underline 3px #00c8ff; text-underline-offset: 8px; }
     .shade { background: #0008; }
     .sheet { position: absolute; top: 12%; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; border-radius: 18px 18px 0 0; background: var(--panel); color: var(--reply); }
     .sheet header { display: flex; justify-content: space-between; align-items: center; padding: 4px 4px 4px 16px; border-bottom: 1px var(--line-style, solid) var(--line); }
@@ -375,8 +446,13 @@
     .thumb span { position: absolute; left: 6px; bottom: 6px; padding: 1px 6px; border-radius: 6px; background: #000a; color: #fff; font-size: 12px; }
     .dots { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); z-index: 2; padding: 2px 10px; border-radius: 999px;
             background: var(--chip); color: var(--fg); font: 600 12px sans-serif; pointer-events: none; }
-    .tools { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; }
-    .tools button { min-width: 0; min-height: 36px; padding: 0; color: var(--ref); font-size: 14px; }
+    .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .tools button { min-width: 0; min-height: 36px; padding: 0 12px; border-radius: 999px; display: inline-flex; align-items: center;
+                    gap: 6px; background: rgba(0, 26, 38, 0.90); border: 1px solid rgba(0, 120, 158, 0.55); color: #8deeff;
+                    font-size: 13px; font-weight: 600; }
+    .tools button.marked { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .tools button.marked svg { fill: currentColor; }
+    .tools button svg { display: block; flex-shrink: 0; }
     .find { display: block; width: calc(100% - 32px); margin: 12px 16px 4px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line);
             border-radius: 12px; background: var(--chip); color: var(--fg); font: 16px sans-serif; }
     .find { -webkit-user-select: text; user-select: text; }
@@ -404,7 +480,7 @@
     .choice.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
     .choice.primary small { color: #dff2f8; }
     .view-body { padding: 4px 0 20px; display: flex; flex-direction: column; gap: 4px; }
-    .view-body h3 { padding: 14px 16px 6px; color: var(--dim); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+    .view-body h3 { padding: 14px 16px 6px; color: var(--dim); font-size: 12px; font-weight: 700; letter-spacing: 0.05em; }
     .view-pad { padding: 0 16px; }
     .seg { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 3px;
            border: 1px solid var(--line); border-radius: 12px; background: var(--chip); }
@@ -625,10 +701,10 @@
 
   // Downloads through the page, which already has access to the files, and hands the bytes to MediaSaver.kt.
   async function saveFile(url, el) {
-    const label = (icon, text) => {
-      if (el.isConnected) replace(el, make('b', {}, icon), text);
+    const label = (iconName, text) => {
+      if (el.isConnected) replace(el, svgIcon(iconName, 22), text);
     };
-    label('⏳', '0%');
+    label('loading', '0%');
     let id = -1;
     const stop = new _AbortController();
     let stalled;
@@ -641,7 +717,7 @@
       if (!_saver || !isHttpUrl(targetUrl) || !isSameOrigin(targetUrl)) throw new Error('niedozwolony URL');
       const filename = safeDecode(targetUrl.pathname).split('/').pop() || '';
       if (_saver.exists(SAVE_TOKEN, filename)) {
-        label('✅', 'Już jest');
+        label('check', 'Już jest');
         if (hostReady) {
           try { _host.toast(SAVE_TOKEN, 'Ten plik jest już w galerii'); } catch { /* bridge gone */ }
         }
@@ -672,12 +748,12 @@
         }
         done += part.value.length;
         alive();
-        label('⏳', total ? `${Math.min(99, Math.floor(done / total * 100))}%` : `${(done / 1048576).toFixed(1)} MB`);
+        label('loading', total ? `${Math.min(99, Math.floor(done / total * 100))}%` : `${(done / 1048576).toFixed(1)} MB`);
       }
       const opened = id;
       id = -1;
       if (!_saver.finish(SAVE_TOKEN, opened, true)) throw new Error('błąd zapisu');
-      label('✅', 'Zapisano');
+      label('check', 'Zapisano');
       buzz();
       if (hostReady) {
         try { _host.toast(SAVE_TOKEN, 'Zapisano w galerii'); } catch { /* bridge gone */ }
@@ -686,7 +762,7 @@
     } catch {
       stop.abort(); // the rest of the file is not needed
       if (id >= 0) _saver.finish(SAVE_TOKEN, id, false);
-      label('⚠️', 'Nie zapisano');
+      label('warn', 'Nie zapisano');
       return false;
     } finally {
       clearTimeout(stalled);
@@ -694,15 +770,15 @@
   }
 
   // The button stays off until every file is done, so a second tap cannot save them twice.
-  async function saveFiles(urls, el, name) {
+  async function saveFiles(urls, el, name, iconName = 'download') {
     if (el.disabled) return;
     el.disabled = true;
     let failed = 0;
     for (const url of urls) if (!await saveFile(url, el)) failed++;
-    if (failed && urls.length > 1) replace(el, make('b', {}, '⚠️'), `Błędy: ${failed}`);
+    if (failed && urls.length > 1) replace(el, svgIcon('warn', 22), `Błędy: ${failed}`);
     setTimeout(() => {
       el.disabled = false;
-      replace(el, make('b', {}, '⬇️'), name);
+      replace(el, svgIcon(iconName, 22), name);
     }, 2500);
   }
 
@@ -887,13 +963,13 @@
       const strip = el.querySelector('.media');
       const index = () => strip.clientWidth ? Math.round(strip.scrollLeft / strip.clientWidth) : 0;
       zoomResets.push(pinchZoom(el, () => strip.children[index()]));
-      const save = make('button', {}, make('b', {}, canSave ? '⬇️' : '⚠️'), canSave ? 'Zapisz' : 'Zapis wyłączony');
+      const save = make('button', {}, svgIcon(canSave ? 'download' : 'warn', 22), canSave ? 'Zapisz' : 'Zapis wyłączony');
       if (!canSave) save.disabled = true;
-      else save.addEventListener('click', event => { if (event.isTrusted) saveFiles([[...post.files.keys()][index()]], save, 'Zapisz'); });
+      else save.addEventListener('click', event => { if (event.isTrusted) saveFiles([[...post.files.keys()][index()]], save, 'Zapisz', 'download'); });
       rail.append(save);
       if (canSave && post.files.size > 1) {
-        const all = make('button', {}, make('b', {}, '⬇️'), 'Wszystkie');
-        all.addEventListener('click', event => { if (event.isTrusted) saveFiles([...post.files.keys()], all, 'Wszystkie'); });
+        const all = make('button', {}, svgIcon('downloadAll', 22), 'Wszystkie');
+        all.addEventListener('click', event => { if (event.isTrusted) saveFiles([...post.files.keys()], all, 'Wszystkie', 'downloadAll'); });
         rail.append(all);
       }
       if (post.files.size > 1) {
@@ -907,29 +983,39 @@
     }
     const threadUrl = post.thread ? safeUrl(post.thread) : null;
     if (isSameOrigin(threadUrl) && isHttpUrl(threadUrl)) {
-      rail.append(make('button', { className: 'open', onclick: () => openThread(post) }, make('b', {}, '💬'), 'Wątek'));
+      rail.append(make('button', { className: 'open', onclick: () => openThread(post) }, svgIcon('thread', 22), 'Wątek'));
     }
     const href = post.share || postUrl(post);
     const tools = make('div', { className: 'tools' });
-    if (text) tools.append(button('Kopiuj', event => {
-      if (!event.isTrusted) return;
-      copyText(plainText(el.querySelector('.text')));
-    }));
-    if (href) tools.append(button('Link', event => { if (event.isTrusted) shareLink(href); }));
+    if (text) tools.append(make('button', {
+      onclick: event => {
+        if (!event.isTrusted) return;
+        copyText(plainText(el.querySelector('.text')));
+      },
+    }, svgIcon('copy', 14), 'Kopiuj'));
+    if (href) tools.append(make('button', {
+      onclick: event => { if (event.isTrusted) shareLink(href); },
+    }, svgIcon('link', 14), 'Link'));
     const threadKey = post.markThread || post.thread;
     if (threadKey) {
       const marked = () => loadBooks().some(b => b.thread === threadKey && b.id === post.id);
-      const mark = button(marked() ? 'W zakładkach' : 'Zakładka', event => {
-        if (!event.isTrusted) return;
-        const exists = marked();
-        let books = loadBooks().filter(b => !(b.thread === threadKey && b.id === post.id));
-        if (!exists) {
-          const snippet = text ? plainText(el.querySelector('.text')).replace(/\s+/g, ' ').slice(0, 80) : (post.id || '');
-          books.unshift({ thread: threadKey, id: post.id, board: post.board, title: snippet });
-        }
-        storeBooks(books);
-        mark.textContent = exists ? 'Zakładka' : 'W zakładkach';
-      });
+      const isMarked = marked();
+      const markText = make('span', {}, isMarked ? 'W zakładkach' : 'Zakładka');
+      const mark = make('button', {
+        className: isMarked ? 'marked' : '',
+        onclick: event => {
+          if (!event.isTrusted) return;
+          const exists = marked();
+          let books = loadBooks().filter(b => !(b.thread === threadKey && b.id === post.id));
+          if (!exists) {
+            const snippet = text ? plainText(el.querySelector('.text')).replace(/\s+/g, ' ').slice(0, 80) : (post.id || '');
+            books.unshift({ thread: threadKey, id: post.id, board: post.board, title: snippet });
+          }
+          storeBooks(books);
+          mark.classList.toggle('marked', !exists);
+          markText.textContent = exists ? 'Zakładka' : 'W zakładkach';
+        },
+      }, svgIcon('bookmark', 14), markText);
       tools.append(mark);
     }
     if (tools.childNodes.length) el.querySelector('.info').append(tools);
@@ -1298,9 +1384,9 @@
           const row = make('div', { className: 'row' }, make('div', { className: 'meta' }, `${p.time} · ${p.id}`));
           if (p.html) row.append(postText(p, jump));
           const href = postUrl(p);
-          if (href) row.append(make('div', { className: 'tools' }, button('Link', event => {
-            if (event.isTrusted) shareLink(href);
-          })));
+          if (href) row.append(make('div', { className: 'tools' }, make('button', {
+            onclick: event => { if (event.isTrusted) shareLink(href); },
+          }, svgIcon('link', 14), 'Link')));
           for (const [url, thumb] of p.files) {
             const tile = make('button', { className: 'thumb', onclick: () => openViewer(newestFirst ? [...posts].reverse() : posts, p, url, jump) },
               thumb ? make('img', { loading: 'lazy', src: thumb, alt: 'Miniatura' }) : 'Plik');
@@ -2228,7 +2314,7 @@
       tab(RANDOM, 'Losowe'), tab('*', '/*/'),
       ...(nsfwMode === 'show' ? [tab('s', '/s/')] : []),
       tabs.includes(board) ? button('Działy ▾', () => openBoardList(board)) : tab(board, `/${board}/ ▾`, () => openBoardList(board)),
-      Object.assign(button('↻', () => showBoard(board)), { ariaLabel: 'Odśwież' }),
+      make('button', { ariaLabel: 'Odśwież', onclick: () => showBoard(board) }, svgIcon('refresh', 18)),
       button('Widok', () => openView(board)),
       button('Zakładki', openBooks)), pullHint);
     let settle;
