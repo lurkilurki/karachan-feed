@@ -399,8 +399,8 @@
     .media.many { overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; }
     .slide { position: relative; flex: 0 0 100%; width: 100%; height: 100%; scroll-snap-align: start; overflow: hidden; }
     .slide-bg { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; object-fit: cover;
-                transform: scale(1.22); filter: blur(28px) brightness(0.36); opacity: 0; transition: opacity 260ms ease; pointer-events: none; }
-    .slide-bg.ready { opacity: 0.9; }
+                transform: scale(1.22); filter: blur(34px) brightness(0.18); opacity: 0; transition: opacity 260ms ease; pointer-events: none; }
+    .slide-bg.ready { opacity: 0.55; }
     .slide > img:not(.slide-bg), .slide > video { position: relative; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; background: center / contain no-repeat; }
     .problem { position: absolute; top: 40%; right: 24px; left: 24px; text-align: center; background: var(--solid); padding: 12px; border-radius: 12px; }
     .info { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding: 64px 86px 18px 16px; pointer-events: none;
@@ -447,26 +447,26 @@
                    backdrop-filter: blur(10px); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
     .rail button svg { display: block; flex-shrink: 0; }
     .heart-burst { position: absolute; left: 50%; top: 50%; z-index: 3; pointer-events: none;
-                   color: #ff4d6d; filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.35));
-                   transform: translate(-50%, -50%) scale(0.6); opacity: 0;
-                   animation: heartPop 560ms cubic-bezier(.22, 1, .36, 1) forwards; }
-    .heart-burst.off { color: #d6e4ec; animation: heartFade 440ms ease forwards; }
+                   color: #ff4d6d; filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.28));
+                   transform: translate(-50%, -50%) scale(0.65); opacity: 0;
+                   animation: heartPop 520ms cubic-bezier(.22, 1, .36, 1) forwards; }
+    .heart-burst.off { color: #d6e4ec; animation: heartFade 400ms ease forwards; }
     .heart-burst svg { display: block; fill: currentColor; }
     .heart-burst.off svg { fill: none; }
     @keyframes heartPop {
-      0% { opacity: 0; transform: translate(-50%, -50%) scale(0.6); }
-      25% { opacity: 0.96; transform: translate(-50%, -50%) scale(1.08); }
-      52% { opacity: 0.96; transform: translate(-50%, -50%) scale(1); }
-      100% { opacity: 0; transform: translate(-50%, -50%) scale(1.04); }
+      0% { opacity: 0; transform: translate(-50%, -50%) scale(0.65); }
+      25% { opacity: 0.9; transform: translate(-50%, -50%) scale(1.06); }
+      55% { opacity: 0.9; transform: translate(-50%, -50%) scale(1); }
+      100% { opacity: 0; transform: translate(-50%, -50%) scale(1.02); }
     }
     @keyframes heartFade {
       0% { opacity: 0; transform: translate(-50%, -50%) scale(0.92); }
-      30% { opacity: 0.85; transform: translate(-50%, -50%) scale(1); }
+      30% { opacity: 0.78; transform: translate(-50%, -50%) scale(1); }
       100% { opacity: 0; transform: translate(-50%, -50%) scale(0.86); }
     }
     .edge-glow { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 2; pointer-events: none; opacity: 0;
-                 box-shadow: inset 0 0 42px 4px rgba(255, 77, 109, 0.38); animation: edgeFlash 560ms ease-out forwards; }
-    .edge-glow.off { box-shadow: inset 0 0 36px 2px rgba(200, 220, 232, 0.22); animation-duration: 420ms; }
+                 box-shadow: inset 0 0 24px 2px rgba(255, 77, 109, 0.24); animation: edgeFlash 500ms ease-out forwards; }
+    .edge-glow.off { box-shadow: inset 0 0 20px 1px rgba(200, 220, 232, 0.14); animation-duration: 380ms; }
     @keyframes edgeFlash {
       0% { opacity: 0; }
       20% { opacity: 1; }
@@ -1080,7 +1080,7 @@
       const showHeart = (added, x, y) => {
         el.querySelectorAll('.heart-burst, .edge-glow').forEach(h => h.remove());
         const glow = make('div', { className: added ? 'edge-glow' : 'edge-glow off' });
-        const burst = make('div', { className: added ? 'heart-burst' : 'heart-burst off' }, svgIcon('heart', 56));
+        const burst = make('div', { className: added ? 'heart-burst' : 'heart-burst off' }, svgIcon('heart', 36));
         const box = el.getBoundingClientRect();
         if (Number.isFinite(x) && Number.isFinite(y) && box.width && box.height) {
           const px = Math.max(60, Math.min(box.width - 60, x - box.left));
