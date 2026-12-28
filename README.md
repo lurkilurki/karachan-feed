@@ -18,6 +18,7 @@ Aplikacja jest celowo mała i składa się z trzech głównych części:
 - **Host Android** — `MainActivity.kt` zarządza WebView, pionową orientacją ekranu, paskami systemowymi, deep linkami, cyklem życia aplikacji, nawigacją wstecz oraz akcjami natywnymi chronionymi tokenem.
 - **UI feedu** — `app/src/main/assets/feed.js` działa na obsługiwanych originach Karachana. Odczytuje HTML strony, buduje feed w Shadow DOM i w razie potrzeby pobiera kolejne strony działów oraz wątków.
 - **Zapisywanie mediów** — `MediaSaver.kt` strumieniuje pobrane pliki do Android MediaStore. Ogranicza rozmiar i liczbę równoczesnych zapisów, sanityzuje nazwy, sprawdza sygnatury plików (magic bytes) i usuwa niekompletne pliki.
+- **Sprawdzanie aktualizacji** — `UpdateChecker.kt` raz na 6 godzin przy starcie sprawdza po stronie natywnej (poza WebView) najnowsze wydanie na GitHub Releases i w razie nowej wersji otwiera oficjalną stronę wydania w przeglądarce (bez uprawnienia do samodzielnej instalacji APK).
 
 Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót do istniejącej sesji przywraca zapisany dział, pozycję i otwarty wątek. Zewnętrzne linki do działów i wątków są akceptowane wyłącznie dla `karachan.org` i `www.karachan.org`.
 
@@ -88,7 +89,7 @@ GitHub Actions uruchamia testy przeglądarkowe oraz buduje pliki APK debug i rel
 
 ## Bezpieczeństwo i prywatność
 
-- **Brak backendu i telemetrii**: aplikacja łączy się bezpośrednio z `https://karachan.org` / `https://www.karachan.org` w Android WebView, wyłącza statystyki użycia WebView oraz wyłącza backupy Androida.
+- **Brak backendu i telemetrii**: aplikacja łączy się bezpośrednio z `https://karachan.org` / `https://www.karachan.org` w Android WebView (oraz maksymalnie raz na 6 godzin z `api.github.com` w celu sprawdzenia nowej wersji wydania), wyłącza statystyki użycia WebView oraz wyłącza backupy Androida.
 - **Izolacja mostków natywnych**: `KaraSaver` i `KaraHost` wymagają losowego tokena generowanego przy każdym uruchomieniu i wstrzykiwanego wyłącznie w momencie startu dokumentu (`DOCUMENT_START_SCRIPT`); zapis plików weryfikuje rozszerzenia (bez SVG), magic bytes, znaki w nazwie, rozmiar i limit równoczesnych zapisów po stronie natywnej.
 - **`localStorage` w WebView**: zakładki, zapisana pozycja czytania i historia obejrzanych postów są trzymane w `localStorage` dla `karachan.org`, więc skrypty z samej strony karachan.org mogą je odczytać lub wyczyścić (nie mają natomiast dostępu do mostków natywnych ani plików w galerii).
 - **Oficjalne wydania**: pobieraj APK wyłącznie z [GitHub Releases](https://github.com/lurkilurki/karachan-feed/releases), podpisane prywatnym kluczem release (trzymanym poza repozytorium). Zweryfikuj `SHA-256` pliku APK oraz odcisk certyfikatu podany w sekcji **Pobieranie**.

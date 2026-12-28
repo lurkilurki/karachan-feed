@@ -59,6 +59,7 @@ class MainActivity : Activity() {
 
     private val saveToken = UUID.randomUUID().toString()
     private var errorDialog: AlertDialog? = null
+    private var updateDialog: AlertDialog? = null
     private var backCallback: OnBackInvokedCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -190,6 +191,52 @@ class MainActivity : Activity() {
         }
         // After a restart feed.js returns to the saved place; the link that once opened the app is old by then.
         web.loadUrl(if (savedInstanceState == null) launchUrl() else START)
+        if (savedInstanceState == null) checkForUpdates()
+    }
+
+    private fun currentVersionName(): String? = try {
+        packageManager.getPackageInfo(packageName, 0).versionName
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun checkForUpdates() {
+        val currentVersion = currentVersionName() ?: return
+        val appPrefs = prefs
+        Thread({
+            val update = UpdateChecker.checkIfDue(appPrefs, currentVersion) ?: return@Thread
+            runOnUiThread {
+                showUpdateDialog(currentVersion, update)
+            }
+        }, "kara-update-check").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun showUpdateDialog(currentVersion: String, update: AvailableUpdate) {
+        if (isFinishing || isDestroyed || errorDialog?.isShowing == true || updateDialog?.isShowing == true) return
+        updateDialog = AlertDialog.Builder(this)
+            .setTitle("Dostępna nowa wersja: ${update.version}")
+            .setMessage("Masz wersję $currentVersion. Nowe wydanie możesz pobrać z oficjalnej strony GitHub Releases.")
+            .setPositiveButton("Pobierz") { _, _ ->
+                updateDialog = null
+                if (!UpdateChecker.isAllowedReleaseUrl(update.releaseUrl)) return@setPositiveButton
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl)))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(this, "Brak aplikacji do otwarcia linku", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNeutralButton("Pomiń wersję") { _, _ ->
+                UpdateChecker.skipVersion(prefs, update.version)
+                updateDialog = null
+            }
+            .setNegativeButton("Później") { _, _ ->
+                updateDialog = null
+            }
+            .setOnCancelListener { updateDialog = null }
+            .show()
     }
 
     /** Launcher opens the board. A karachan.org link from outside opens that exact page. */
@@ -395,6 +442,8 @@ class MainActivity : Activity() {
         }
         errorDialog?.dismiss()
         errorDialog = null
+        updateDialog?.dismiss()
+        updateDialog = null
         saver.abandon()
         frame.removeView(web)
         web.destroy()
