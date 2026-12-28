@@ -58,7 +58,7 @@
   const NSFW_TEXT_RE = /(?:^|[^\p{L}\p{N}])(?:nsfw|nsfl|18\+|\+18(?!\s*(?:[°º]|stopni))|porn|porno|pornografi[aię]|hentai|rule\s?34|r34|ecchi|doujin(?:shi)?|lewd|ahegao|gore|snuff|xxx|nudes?|nude|nudity|onlyfans|camwhore|sex\s?tape|sekstape|blowjob|handjob|creampie|bukkake|gangbang|bdsm|fetish|fetysz|erotyk[ai]|erotica|fap(?:ping)?|goon(?:ing|er)?|walenie\s+konia|zdj[eę]ci[ae]\s+nag(?:ie|ich)|nag(?:ie|ich)\s+(?:fot|zdj|kobiet|pa[nń]|dziewcz)\p{L}*)(?:$|[^\p{L}\p{N}])/iu;
   const RANDOM = 'losowe'; // not a board: random thread-starting posts from every board
   const canSave = Boolean(_saver && hostReady);
-  let hideSeen = false;
+  let hideSeen = true;
   let feedFilter = 'all';
   let nsfwMode = 'show';
   let nsfwAsked = false;
@@ -69,7 +69,7 @@
   let themeMode = 'auto'; // follows system light/dark with Roach / Roach Dark; Stars is optional
   let gayBarChoice = '';
   let storageOk = true;
-  try { hideSeen = localStorage.karaHideSeen === '1'; } catch { storageOk = false; }
+  try { hideSeen = localStorage.karaHideSeen !== '0'; } catch { storageOk = false; }
   try {
     if (['all', 'image', 'video', 'text'].includes(localStorage.karaFilter)) feedFilter = localStorage.karaFilter;
   } catch { storageOk = false; }

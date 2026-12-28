@@ -156,6 +156,7 @@ try {
       localStorage.karaGayBar ??= '1';
       localStorage.karaNsfwAsked ??= '1';
     }
+    if (!localStorage.testDefaultHideSeen) localStorage.karaHideSeen ??= '0';
     delete Promise.any; delete Array.prototype.at; // older WebViews lack them
     window.saved = { data: '' };
     window.gallery = []; window.begun = [];
@@ -649,16 +650,26 @@ try {
     await until(`all('.layer').length === 0 && ${kinds} === '${expected}'`);
   }
 
-  // Seen history records in the background even while hiding is off, so turning Ukryj obejrzane on works retroactively.
+  // Ukryj obejrzane is ON by default (when karaHideSeen is unset); history also records while OFF so turning it back ON works retroactively.
   // Clear history resets both lists without resurrecting them, and empty state offers Pokaż obejrzane.
   const toggleSeen = async () => { await js(`click('Ustawienia')`); await until(`all('.layer').length === 1`); await js(`click('Ukryj obejrzane')`); await js(`click('Zamknij')`); await until(`all('.layer').length === 0`); };
+  await js(`(() => { localStorage.testDefaultHideSeen = '1'; localStorage.removeItem('karaHideSeen'); localStorage.removeItem('karaSeen'); window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length === 4`);
+  await js(`click('Ustawienia')`);
+  await until(`all('.layer').length === 1`);
+  assert.equal(await js(`[...root.querySelectorAll('.opt-row')].find(r => r.textContent.includes('Ukryj obejrzane')).getAttribute('aria-checked')`), 'true', 'Ukryj obejrzane defaults to ON');
+  await js(`click('Zamknij')`);
+  await until(`all('.layer').length === 0`);
+  await js(`localStorage.removeItem('testDefaultHideSeen')`);
+  await toggleSeen(); // turn OFF
   await js(`localStorage.removeItem('karaSeen')`);
   await js(`click('Odśwież')`);
   await until(`${kinds} === 'image,text,video,image'`);
   await js(`all('article')[1].scrollIntoView()`);
   await until(`JSON.parse(localStorage.karaSeen || '[]').length === 2`);
   assert.deepEqual(await js(`JSON.parse(localStorage.karaSeen)`), ['s:4', 's:2'], 'compact board:id keys recorded while off');
-  await toggleSeen();
+  await toggleSeen(); // turn ON
   await until(`${kinds} === 'video,image'`);
   await js(`all('article')[1].scrollIntoView()`);
   await until(`JSON.parse(localStorage.karaSeen || '[]').length === 4`);
@@ -666,7 +677,7 @@ try {
   await until(`root.textContent.includes('Wszystko tu już widziałeś') && root.textContent.includes('ukryto: 4')`);
   await js(`click('Pokaż obejrzane')`);
   await until(`${kinds} === 'image,text,video,image'`);
-  await toggleSeen();
+  await toggleSeen(); // turn OFF
   await until(`${kinds} === 'image,text,video,image'`);
   await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
@@ -677,9 +688,9 @@ try {
   await until(`all('.layer').length === 0 && ${kinds} === 'image,text,video,image'`);
   // Legacy thread|id entries are converted on read when hiding is enabled.
   await js(`localStorage.karaSeen = JSON.stringify(['${origin}/s/res/1.html|1'])`);
-  await toggleSeen();
+  await toggleSeen(); // turn ON
   await until(`${kinds} === 'image,text,image'`);
-  await toggleSeen();
+  await toggleSeen(); // turn OFF (stays OFF for subsequent board/refresh assertions)
   await js(`localStorage.removeItem('karaSeen')`);
   await until(`${kinds} === 'image,text,video,image'`);
 
