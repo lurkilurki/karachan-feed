@@ -7,8 +7,8 @@ android {
         applicationId = "org.karafeed"
         minSdk = 29
         targetSdk = 36
-        versionCode = 28
-        versionName = "2.17"
+        versionCode = 29
+        versionName = "2.18"
     }
     signingConfigs {
         val storePath = providers.gradleProperty("RELEASE_STORE_FILE")

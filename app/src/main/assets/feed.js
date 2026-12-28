@@ -403,6 +403,33 @@
     .choice small { font-size: 13px; font-weight: 400; color: var(--dim); line-height: 1.3; }
     .choice.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
     .choice.primary small { color: #dff2f8; }
+    .view-body { padding: 4px 0 20px; display: flex; flex-direction: column; gap: 4px; }
+    .view-body h3 { padding: 14px 16px 6px; color: var(--dim); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+    .view-pad { padding: 0 16px; }
+    .seg { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 3px;
+           border: 1px solid var(--line); border-radius: 12px; background: var(--chip); }
+    .seg-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; border-radius: 9px; background: var(--accent);
+                 transition: transform 180ms cubic-bezier(.2, .8, .2, 1); pointer-events: none; }
+    .seg button { position: relative; z-index: 1; min-width: 0; min-height: 40px; padding: 0 6px; background: none;
+                  color: var(--dim); font-size: 14px; font-weight: 600; transition: color 180ms ease; }
+    .seg button[aria-current], .seg button[aria-checked="true"] { color: var(--on-accent); text-decoration: none; }
+    .seg-desc { padding: 6px 2px 2px; color: var(--dim); font-size: 13px; line-height: 1.35; }
+    .opt-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; min-height: 54px;
+               padding: 10px 16px; text-align: left; font-weight: 400; }
+    .opt-row[aria-disabled="true"] { opacity: 0.55; }
+    .opt-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .opt-label strong { font-size: 15px; font-weight: 600; color: var(--fg); }
+    .opt-label small { font-size: 12px; color: var(--dim); line-height: 1.3; }
+    .switch { position: relative; width: 48px; height: 28px; flex-shrink: 0; border-radius: 999px;
+              background: #0b2430; border: 1px solid var(--line); transition: background 180ms ease, border-color 180ms ease; }
+    .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%;
+                     background: var(--dim); transition: transform 180ms cubic-bezier(.2, .8, .2, 1), background 180ms ease; }
+    [aria-checked="true"] .switch { background: var(--accent); border-color: var(--accent); }
+    [aria-checked="true"] .switch::after { transform: translateX(20px); background: var(--on-accent); }
+    .view-sep { height: 1px; margin: 10px 16px 4px; background: var(--line); opacity: 0.55; }
+    .action-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 50px;
+                  padding: 10px 16px; text-align: left; font-size: 15px; font-weight: 500; color: var(--fg); }
+    .action-row .chev { color: var(--dim); font-size: 20px; line-height: 1; }
     :host(.blur-media) .slide:not(.unblur) > img, :host(.blur-media) .slide:not(.unblur) > video { filter: blur(28px) brightness(0.6); transform: scale(1.08); }
     :host(.blur-media) .slide:not(.unblur)::after { content: 'Ukryte media — dotknij, aby pokazać'; position: absolute; left: 50%; top: 50%;
             transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 999px; background: var(--chip); color: var(--fg);
@@ -1121,7 +1148,9 @@
       return;
     }
     // Two quick back presses can arrive as one event, so close down to the depth of the entry reached.
+    let skipSave = false;
     [...root.querySelectorAll('.layer')].slice(event.state?.layer || 0).forEach(layer => {
+      if (layer.skipSave?.()) skipSave = true;
       layer.abort?.abort();
       layer.cleanup?.();
       layer.remove();
@@ -1129,7 +1158,7 @@
     const next = pendingAfterPop;
     pendingAfterPop = null;
     if (next) next();
-    else current?.save();
+    else if (!skipSave) current?.save();
     pauseAll();
     playVisible();
   });
@@ -1775,85 +1804,157 @@
   }
 
   function openView(board) {
-    const choose = (name, label) => {
-      const active = feedFilter === name;
-      const el = button(active ? `✓ ${label}` : label, () => {
+    let dirty = false;
+    let flushed = false;
+    const scopeText = () => (board === RANDOM
+      ? (nsfwMode === 'show' && gayBarChoice === '1' ? 'Tryb: Losowe (wszystkie działy)' : 'Tryb: Losowe (filtr NSFW włączony)')
+      : `Tryb: /${board}/ (od najnowszych)`);
+    const scopeHeading = make('h3', {}, scopeText());
+
+    const makeSeg = (items, currentValue, onPick, useAriaCurrent = false) => {
+      const thumb = make('div', { className: 'seg-thumb' });
+      const seg = make('div', { className: 'seg' }, thumb);
+      seg.setAttribute('role', 'radiogroup');
+      thumb.style.width = `calc((100% - 6px) / ${items.length})`;
+      const btns = items.map(([value, label], idx) => {
+        const btn = make('button', { type: 'button', onclick: () => { set(value); onPick(value); } }, label);
+        btn.setAttribute('role', 'radio');
+        seg.append(btn);
+        return [value, btn, idx];
+      });
+      const set = value => {
+        for (const [val, btn, idx] of btns) {
+          const active = val === value;
+          btn.setAttribute('aria-checked', active ? 'true' : 'false');
+          if (useAriaCurrent) {
+            if (active) btn.setAttribute('aria-current', 'page');
+            else btn.removeAttribute('aria-current');
+          }
+          if (active) thumb.style.transform = `translateX(${idx * 100}%)`;
+        }
+      };
+      set(currentValue);
+      return seg;
+    };
+
+    const makeSwitchRow = (label, subText, checked, onToggle) => {
+      const sub = make('small', {}, subText || '');
+      if (!subText) sub.hidden = true;
+      const row = make('button', { type: 'button', className: 'opt-row' },
+        make('span', { className: 'opt-label' }, make('strong', {}, label), sub),
+        make('span', { className: 'switch' }));
+      row.setAttribute('role', 'switch');
+      row.setAttribute('aria-checked', checked ? 'true' : 'false');
+      row.onclick = () => onToggle(row, sub);
+      return row;
+    };
+
+    const filterSeg = makeSeg(
+      [['all', 'Wszystko'], ['image', 'Obrazki'], ['video', 'Wideo'], ['text', 'Tekst']],
+      feedFilter,
+      name => {
+        if (feedFilter !== name) dirty = true;
         feedFilter = name;
         try { localStorage.karaFilter = name; } catch { /* storage off */ }
-        goBack(() => showBoard(board));
-      }, 'board');
-      if (active) el.setAttribute('aria-current', 'page');
-      return el;
+      },
+      true,
+    );
+
+    const nsfwDescriptions = {
+      show: 'Pokazuje wszystkie treści NSFW, np. dział /s/.',
+      hide: 'Ukrywa /s/, /g/ oraz posty i odpowiedzi oznaczone jako 18+ / NSFW.',
+      strict: 'Jak wyżej + ukrywa całe działy /b/, /noc/ i obrazki spoiler.',
     };
-    const chooseNsfw = (mode, label) => {
-      const active = nsfwMode === mode;
-      const el = button(active ? `✓ ${label}` : label, () => {
+    const nsfwDesc = make('div', { className: 'seg-desc' }, nsfwDescriptions[nsfwMode]);
+    const syncGayRow = () => {
+      const locked = nsfwMode !== 'show';
+      gayRow.setAttribute('aria-checked', !locked && gayBarChoice === '1' ? 'true' : 'false');
+      gayRow.setAttribute('aria-disabled', locked ? 'true' : 'false');
+      gaySub.hidden = !locked;
+      gaySub.textContent = locked ? 'Ukryty przez filtr NSFW (ustaw „Brak”, aby włączyć)' : '';
+    };
+    const nsfwSeg = makeSeg(
+      [['show', 'Brak'], ['hide', 'Ukryj'], ['strict', 'Maks']],
+      nsfwMode,
+      mode => {
+        if (nsfwMode !== mode) dirty = true;
         nsfwMode = mode;
         nsfwAsked = true;
         try {
           localStorage.karaNsfw = mode;
           localStorage.karaNsfwAsked = '1';
         } catch { /* storage off */ }
-        goBack(() => showBoard(isBlockedBoard(board) ? RANDOM : board));
-      }, 'board');
-      if (active) el.setAttribute('aria-current', 'page');
-      return el;
-    };
-    const gayBlockedByNsfw = nsfwMode !== 'show';
-    const gayBarBtn = button(
-      gayBlockedByNsfw
-        ? 'Dział /g/ (Gay Bar): ukryty przez tryb NSFW'
-        : (gayBarChoice === '1' ? 'Dział /g/ (Gay Bar): widoczny' : 'Dział /g/ (Gay Bar): ukryty'),
-      () => {
-        if (gayBlockedByNsfw) {
-          showNotice('Aby pokazać /g/, ustaw „NSFW: Pokazuj”.');
-          return;
-        }
-        gayBarChoice = gayBarChoice === '1' ? '0' : '1';
-        try { localStorage.karaGayBar = gayBarChoice; } catch { /* storage off */ }
-        goBack(() => showBoard(isBlockedBoard(board) ? RANDOM : board));
+        nsfwDesc.textContent = nsfwDescriptions[mode];
+        scopeHeading.textContent = scopeText();
+        syncGayRow();
       },
-      'board',
     );
-    if (gayBlockedByNsfw) {
-      gayBarBtn.style.opacity = '0.6';
-      gayBarBtn.setAttribute('aria-disabled', 'true');
-    }
-    const blurBtn = button(blurMedia ? 'Rozmywaj multimedia: wł.' : 'Rozmywaj multimedia: wył.', () => {
+
+    const seenRow = makeSwitchRow('Ukryj obejrzane', 'Pomija posty, które już były na ekranie', hideSeen, row => {
+      hideSeen = !hideSeen;
+      dirty = true;
+      try { localStorage.karaHideSeen = hideSeen ? '1' : '0'; } catch { /* storage off */ }
+      row.setAttribute('aria-checked', hideSeen ? 'true' : 'false');
+    });
+
+    const gayRow = makeSwitchRow('Dział /g/ (Gay Bar)', '', gayBarChoice === '1', () => {
+      if (nsfwMode !== 'show') {
+        showNotice('Aby pokazać /g/, ustaw Filtr NSFW na „Brak”.');
+        return;
+      }
+      gayBarChoice = gayBarChoice === '1' ? '0' : '1';
+      dirty = true;
+      try { localStorage.karaGayBar = gayBarChoice; } catch { /* storage off */ }
+      scopeHeading.textContent = scopeText();
+      syncGayRow();
+    });
+    const gaySub = gayRow.querySelector('small');
+    syncGayRow();
+
+    const blurRow = makeSwitchRow('Rozmywaj multimedia', 'Odsłania obrazek lub wideo dopiero po tapnięciu', blurMedia, row => {
       blurMedia = !blurMedia;
       try { localStorage.karaBlurMedia = blurMedia ? '1' : '0'; } catch { /* storage off */ }
       syncBlur();
       if (blurMedia) pauseAll();
-      else playVisible();
-      blurBtn.textContent = blurMedia ? 'Rozmywaj multimedia: wł.' : 'Rozmywaj multimedia: wył.';
-    }, 'board');
-    const scope = board === RANDOM
-      ? (nsfwMode === 'show' && gayBarChoice === '1' ? 'Tryb: Losowe (wszystkie działy)' : 'Tryb: Losowe (filtr NSFW włączony)')
-      : `Tryb: /${board}/ (od najnowszych)`;
-    openSheet('Widok', make('div', { className: 'posts' },
-      make('h3', {}, scope),
-      choose('all', 'Wszystko'),
-      choose('image', 'Obrazki'),
-      choose('video', 'Wideo'),
-      choose('text', 'Tekst'),
-      button(hideSeen ? 'Obejrzane: ukryte' : 'Obejrzane: widoczne', () => {
-        hideSeen = !hideSeen;
-        try { localStorage.karaHideSeen = hideSeen ? '1' : '0'; } catch { /* storage off */ }
-        goBack(() => showBoard(board));
-      }, 'board'),
-      make('h3', {}, 'Ochrona NSFW'),
-      chooseNsfw('show', 'NSFW: Pokazuj'),
-      chooseNsfw('hide', 'NSFW: Ukryj (bez /s/ i /g/)'),
-      chooseNsfw('strict', 'NSFW: Maksymalny (bez /b/, /noc/, spoilerów)'),
-      gayBarBtn,
-      blurBtn,
-      make('div', { className: 'note' }, 'Filtr blokuje wybrane działy i oznaczone treści tekstowe; nie skanuje pikseli nieoznaczonych plików. Do pełnej osłony włącz rozmywanie.'),
-      hostReady ? button('Otwieraj linki karachan.org w tej aplikacji…', event => {
-        if (event.isTrusted) _host.openLinkSettings(SAVE_TOKEN);
-      }, 'board') : '',
-      hostReady && _host.checkUpdates ? button('Sprawdź aktualizacje', event => {
-        if (event.isTrusted) _host.checkUpdates(SAVE_TOKEN);
-      }, 'board') : ''));
+      row.setAttribute('aria-checked', blurMedia ? 'true' : 'false');
+    });
+
+    const makeAction = (label, onclick) =>
+      make('button', { type: 'button', className: 'action-row', onclick },
+        make('span', {}, label), make('span', { className: 'chev' }, '›'));
+
+    const body = make('div', { className: 'posts' },
+      make('div', { className: 'view-body' },
+        scopeHeading,
+        make('div', { className: 'view-pad' }, filterSeg),
+        seenRow,
+        make('h3', {}, 'Ochrona NSFW'),
+        make('div', { className: 'view-pad' }, nsfwSeg, nsfwDesc),
+        gayRow,
+        blurRow,
+        make('div', { className: 'note' }, 'Filtr blokuje wybrane działy i oznaczone treści tekstowe; nie skanuje pikseli nieoznaczonych plików. Do pełnej osłony włącz rozmywanie.'),
+        hostReady ? make('div', { className: 'view-sep' }) : '',
+        hostReady ? makeAction('Otwieraj linki karachan.org w tej aplikacji', event => {
+          if (event.isTrusted) _host.openLinkSettings(SAVE_TOKEN);
+        }) : '',
+        hostReady && _host.checkUpdates ? makeAction('Sprawdź aktualizacje', event => {
+          if (event.isTrusted) _host.checkUpdates(SAVE_TOKEN);
+        }) : ''));
+
+    const flush = () => {
+      if (flushed || !dirty) return;
+      flushed = true;
+      if (!root.querySelector('.layer') && current) showBoard(isBlockedBoard(board) ? RANDOM : board);
+    };
+    const layer = make('div', { className: 'layer shade' }, make('section', { className: 'sheet' },
+      make('header', {}, make('strong', {}, 'Widok'), button('Zamknij', () => goBack(flush))), body));
+    layer.onclick = event => { if (event.target === layer) goBack(flush); };
+    layer.skipSave = () => dirty;
+    layer.cleanup = () => {
+      if (flushed || !dirty) return;
+      setTimeout(flush, 0);
+    };
+    openLayer(layer);
   }
 
   function openBooks() {

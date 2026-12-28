@@ -33,7 +33,7 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 - Zapisywanie pozycji czytania (wraz ze stanem otwartego wątku) i ograniczony cache offline feedu (do 20 postów).
 - Opcjonalne ukrywanie wcześniej obejrzanych postów oraz kompaktowa ochrona przed powtórkami (do 1 200 ID) w `Losowe` (resetowana przez **Losuj od nowa**).
 - Filtry widoku (`Wszystko`, `Obrazki`, `Wideo`, `Tekst`) z wyraźnie zaznaczonym aktywnym filtrem i bieżącym trybem (`Losowe` vs dział).
-- Tryb ochrony NSFW (`NSFW: Pokazuj`, `NSFW: Ukryj (bez /s/ i /g/)`, `NSFW: Maksymalny (bez /b/, /noc/, spoilerów)`), jednorazowe pytania przy pierwszym uruchomieniu po aktualizacji (najpierw o widoczność działu `/g/` — Gay Bar, potem o ustawienie NSFW, co pozwala np. oglądać `/s/` bez `/g/`) oraz opcjonalne rozmywanie multimediów (`Rozmywaj multimedia`) do momentu tapnięcia. Wszystko działa w feedach, `Losowe`, `/*/`, panelu wątku, przeglądarce mediów, zakładkach i cache offline. Filtr nie skanuje pikseli nieoznaczonych plików.
+- Tryb ochrony NSFW z 3-pozycyjnym przełącznikiem (`Brak` / `Ukryj` / `Maks`) oraz przełącznikami `Ukryj obejrzane`, `Dział /g/ (Gay Bar)` i `Rozmywaj multimedia` w przeprojektowanym menu **Widok** (wraz z 4-pozycyjnym filtrem `Wszystko` / `Obrazki` / `Wideo` / `Tekst`). Przy pierwszym uruchomieniu po aktualizacji aplikacja zadaje jednorazowe pytania (najpierw o widoczność działu `/g/` — Gay Bar, potem o tryb NSFW, co pozwala np. oglądać `/s/` bez `/g/`). Wszystko działa w feedach, `Losowe`, `/*/`, panelu wątku, przeglądarce mediów, zakładkach i cache offline. Filtr nie skanuje pikseli nieoznaczonych plików.
 
 ### Multimedia
 - Feed obrazków i wideo z poziomymi karuzelami dla postów z wieloma plikami.

@@ -552,11 +552,12 @@ try {
     await js(`click('Widok')`);
     await until(`all('.layer').length === 1`);
     await js(`click('${label}')`);
+    await js(`click('Zamknij')`);
     await until(`all('.layer').length === 0 && ${kinds} === '${expected}'`);
   }
 
   // Hiding seen posts leaves out those that were on the screen, and only those.
-  const toggleSeen = async () => { await js(`click('Widok')`); await until(`all('.layer').length === 1`); await js(`click('Obejrzane')`); await until(`all('.layer').length === 0`); };
+  const toggleSeen = async () => { await js(`click('Widok')`); await until(`all('.layer').length === 1`); await js(`click('Ukryj obejrzane')`); await js(`click('Zamknij')`); await until(`all('.layer').length === 0`); };
   await toggleSeen();
   await until(`${kinds} === 'image,text,video,image'`);
   await js(`all('article')[1].scrollIntoView()`);
@@ -774,7 +775,9 @@ try {
   assert.equal(new Set(back).size, back.length, 'no post twice after the connection returns');
   offline = true;
   await js(`click('Widok')`);
+  await until(`all('.layer').length === 1`);
   await js(`click('Tekst')`);
+  await js(`click('Zamknij')`);
   await until(`all('.layer').length === 0 && root.textContent.includes('Pokazuję ostatnio zapisane')`);
   assert.equal(await js(`all('article .media').length`), 0, 'the filter holds for cached posts');
   await js(`click('/*/')`);
@@ -885,10 +888,12 @@ try {
   await until(`all('.layer').length === 1`);
   assert.ok(await js(`root.querySelector('.layer [aria-current="page"]').textContent.includes('Wszystko')`), 'active filter is marked');
   assert.ok(await js(`root.querySelector('.layer h3').textContent.includes('Losowe')`), 'scope is shown');
+  await shot('22-widok-v218.png');
 
   // 2. Losowe + Wideo finds videos past the first 3 OPs and never repeats across refresh.
   randomVideos = true;
   await js(`(localStorage.removeItem('karaRecentSeen'), click('Wideo'))`);
+  await js(`click('Zamknij')`);
   await until(`all('.layer').length === 0 && all('article').length > 0`);
   assert.ok(await js(`all('article').every(a => a.querySelector('.slide video'))`), 'only video posts are shown');
   const firstBatch = await js(`all('article .text').map(t => t.textContent)`);
@@ -907,6 +912,7 @@ try {
   await until(`all('.layer').length === 1`);
   assert.ok(await js(`root.querySelector('.layer [aria-current="page"]').textContent.includes('Wideo')`));
   await js(`click('Wszystko')`);
+  await js(`click('Zamknij')`);
   await until(`all('.layer').length === 0 && all('article').length > 0`);
 
   // 3. Opening slide 2 of a multi-file post does not trigger play() on slide 1's video before alignment.
@@ -988,11 +994,15 @@ try {
     return prevHandler217(req, res);
   });
 
-  // 1. Enable NSFW: Ukryj via Widok.
+  // 1. Enable NSFW: Ukryj via Widok 3-way slider.
+  const pickSeg = label => js(`all('.seg button').find(b => b.textContent.trim() === '${label}').click()`);
   await js(`click('Widok')`);
   await until(`all('.layer').length === 1 && root.textContent.includes('Ochrona NSFW')`);
-  await js(`click('NSFW: Ukryj')`);
-  await until(`all('.layer').length === 0 && localStorage.karaNsfw === 'hide'`);
+  await pickSeg('Ukryj');
+  await until(`localStorage.karaNsfw === 'hide'`);
+  await shot('23-widok-nsfw-hide.png');
+  await js(`click('Zamknij')`);
+  await until(`all('.layer').length === 0`);
   assert.ok(!(await js(`all('nav button').some(b => b.textContent.trim() === '/s/')`)), '/s/ tab hidden in NSFW hide mode');
 
   // 2. Działy hides /s/, /g/ and Pornografia heading.
@@ -1059,11 +1069,13 @@ try {
   assert.equal(await js(`root.querySelector('nav [aria-current="page"]')?.textContent`), 'Losowe', 'starts in Losowe instead of /s/');
   assert.ok(!(await js(`all('article .meta').some(m => m.textContent.includes('/s/') || m.textContent.includes('/g/'))`)), 'Losowe never yields /s/ or /g/');
 
-  // 7. Strict (Maksymalny) mode hides /b/, /noc/, and spoiler images too.
+  // 7. Strict (Maks) mode hides /b/, /noc/, and spoiler images too.
   await js(`click('Widok')`);
   await until(`all('.layer').length === 1`);
-  await js(`click('NSFW: Maksymalny')`);
-  await until(`all('.layer').length === 0 && localStorage.karaNsfw === 'strict'`);
+  await pickSeg('Maks');
+  await until(`localStorage.karaNsfw === 'strict'`);
+  await js(`click('Zamknij')`);
+  await until(`all('.layer').length === 0`);
   await js(`click('Działy')`);
   await until(`all('.layer .board').length > 0`);
   assert.equal(await js(`all('.layer .board').length`), 32, 'strict mode hides /s/, /g/, /b/, /noc/');
@@ -1075,11 +1087,11 @@ try {
   assert.ok(!strictOver.includes('z dzialu b'), '/b/ hidden in strict mode');
   assert.ok(!strictOver.includes('spoiler post'), 'spoiler image post hidden in strict mode');
 
-  // Disabled /g/ button in Widok explains why it cannot be toggled while NSFW mode hides it.
+  // Disabled /g/ switch in Widok explains why it cannot be toggled while NSFW mode hides it.
   await js(`click('Widok')`);
   await until(`all('.layer').length === 1`);
-  await js(`click('ukryty przez tryb NSFW')`);
-  await until(`root.textContent.includes('ustaw „NSFW: Pokazuj”')`);
+  await js(`click('Dział /g/ (Gay Bar)')`);
+  await until(`root.textContent.includes('ustaw Filtr NSFW na „Brak”')`);
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
   // 8. Blur media hides images/videos and clears .unblur when re-enabled.
@@ -1102,11 +1114,12 @@ try {
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
 
-  // Restore defaults cleanly.
+  // Restore defaults cleanly (flipping multiple switches in one visit).
   await js(`click('Widok')`);
   await until(`all('.layer').length === 1`);
   await js(`click('Rozmywaj multimedia')`);
-  await js(`click('NSFW: Pokazuj')`);
+  await pickSeg('Brak');
+  await js(`click('Zamknij')`);
   await until(`all('.layer').length === 0 && localStorage.karaNsfw === 'show' && localStorage.karaBlurMedia === '0'`);
 
   // 9. One-time onboarding after update: first /g/ (Gay Bar), then NSFW preference (allowing /s/ without /g/).
@@ -1132,8 +1145,10 @@ try {
   assert.ok(!(await js(`root.textContent.includes('z dzialu g')`)), '/g/ post hidden while karaGayBar=0');
   await js(`click('Widok')`);
   await until(`all('.layer').length === 1`);
-  await js(`click('Dział /g/ (Gay Bar): ukryty')`);
-  await until(`all('.layer').length === 0 && localStorage.karaGayBar === '1'`);
+  await js(`click('Dział /g/ (Gay Bar)')`);
+  await until(`localStorage.karaGayBar === '1'`);
+  await js(`click('Zamknij')`);
+  await until(`all('.layer').length === 0`);
   await js(`click('/*/')`);
   await until(`all('article').length > 0 && root.textContent.includes('z dzialu g')`);
   // 10. Onboarding on a deep link to /tech/ refreshes immediately after choosing NSFW: Ukryj.
