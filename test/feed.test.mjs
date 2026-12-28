@@ -177,10 +177,10 @@ try {
 
   await until(`all('article').length === 4 && root.textContent.includes('ostatnia strona')`);
   assert.ok(!(await js(`root.textContent.includes('spoza feedu')`)), 'replies are not in the feed');
-  await until(`all('article img:not(.slide-bg)')[0].naturalWidth > 0`);
+  await until(`all('article img')[0].naturalWidth > 0`);
   assert.deepEqual(refused, [], 'files are allowed after accepting');
   assert.ok(await js(`all('article')[0].textContent.includes('podpis')`), 'the newest post comes first');
-  assert.equal(await js(`all('article img:not(.slide-bg)').length`), 2, 'post text must never become HTML');
+  assert.equal(await js(`all('article img').length`), 2, 'post text must never become HTML');
   assert.deepEqual(await js(`all('.green').map(g => g.textContent)`), ['>implying']);
   assert.ok(await js(`all('article').every(a => a.offsetHeight === innerHeight)`), 'each post fills the screen');
   await shot('2-feed.png');
@@ -260,9 +260,9 @@ try {
   if (await js(`${long}.clientHeight > 90`)) await js(`click('Zwiń')`);
 
   // Pictures far from the screen are released and come back.
-  assert.equal(await js(`all('article')[0].querySelector('.slide img:not(.slide-bg)').getAttribute('src')`), null);
+  assert.equal(await js(`all('article')[0].querySelector('.slide img').getAttribute('src')`), null);
   await js(`all('article')[0].scrollIntoView()`);
-  await until(`all('article')[0].querySelector('.slide img:not(.slide-bg)').naturalWidth > 0`);
+  await until(`all('article')[0].querySelector('.slide img').naturalWidth > 0`);
 
   // Moving the feed in the middle of a swipe must not leave it between two posts.
   await swipe(700, -300);
@@ -339,12 +339,11 @@ try {
   await touch('touchStart', [150, 400]);
   await touch('touchStart', [150, 400], [250, 400]);
   for (let i = 1; i <= 10; i++) await touch('touchMove', [150 - i * 10, 400 - i * 5], [250 + i * 10, 400 - i * 5]);
-  assert.match(await js(`all('article')[0].querySelector('.slide img:not(.slide-bg)').style.transform`), /translate\(0px, -50px\) scale\(3\)/);
-  assert.equal(await js(`all('article')[0].querySelector('.slide-bg')?.style.transform || ''`), '', 'pinch never zooms the blurred backdrop');
+  assert.match(await js(`all('article')[0].querySelector('.slide img').style.transform`), /translate\(0px, -50px\) scale\(3\)/);
   assert.equal(await js(`root.querySelector('.feed').scrollTop`), 0, 'the feed stays put while zooming');
   await shot('6-zoom.png');
   await touch('touchEnd');
-  assert.equal(await js(`all('article')[0].querySelector('.slide img:not(.slide-bg)').style.transform`), '');
+  assert.equal(await js(`all('article')[0].querySelector('.slide img').style.transform`), '');
 
   // Saving hands over the exact bytes of the file on screen.
   // The page swaps the bridge and its methods for its own, to steal the save token.
@@ -441,7 +440,7 @@ try {
   await until(`root.querySelector('.problem')?.textContent.includes('HTTP 500')`);
   breakFiles = false;
   await js(`root.querySelector('.problem button').click()`);
-  await until(`all('article img:not(.slide-bg)')[0].naturalWidth > 0 && !all('article')[0].querySelector('.problem')`);
+  await until(`all('article img')[0].naturalWidth > 0 && !all('article')[0].querySelector('.problem')`);
   // The test video never loads, so a retry that really asks the server again must fail again.
   await js(`all('article')[2].scrollIntoView()`);
   await until(`all('article')[2].querySelector('.problem')`);
@@ -539,7 +538,7 @@ try {
   assert.equal(await js(`getComputedStyle(root.querySelector('.feed')).backgroundColor`), 'rgb(0, 0, 0)');
   assert.ok(await js(`getComputedStyle(root.querySelector('.feed')).backgroundImage.includes('${origin}/img/themes/stars_1')`));
   await js(`click('/s/')`);
-  await until(`all('article img:not(.slide-bg)')[0]?.naturalWidth > 0`);
+  await until(`all('article img')[0]?.naturalWidth > 0`);
   await shot('11-stars-feed.png');
   await js(`all('article')[0].querySelector('.open').click()`);
   await until(`all('.row').length === 3`);
@@ -622,7 +621,7 @@ try {
   await until(`all('.layer').length === 0`);
 
   // Every filter shows only its own kind of post.
-  const kinds = `all('article').map(a => a.querySelector('.slide video') ? 'video' : a.querySelector('.slide img:not(.slide-bg)') ? 'image' : 'text').join()`;
+  const kinds = `all('article').map(a => a.querySelector('.slide video') ? 'video' : a.querySelector('.slide img') ? 'image' : 'text').join()`;
   for (const [label, expected] of [['Obrazki', 'image,image'], ['Wideo', 'video'], ['Tekst', 'text'], ['Wszystko', 'image,text,video,image']]) {
     await js(`click('Ustawienia')`);
     await until(`all('.layer').length === 1`);
@@ -649,6 +648,32 @@ try {
   await until(`all('article').length === 7`);
   await tap(0, '1×');
   await until(`all('video')[0].playbackRate === 1.5`);
+  await shot('15-video-speed.png');
+  // Holding the right half of a playing film speeds it up until the release; a shorter hold there, or any on the left, opens the thread.
+  await js(`(() => { const v = all('video')[0]; v.defaultPlaybackRate = v.playbackRate = 1; Object.defineProperty(v, 'paused', { configurable: true, value: false }); })()`);
+  const press = (type, x, y = 420) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 0 }] });
+  await press('touchStart', 300);
+  await until(`all('video')[0].playbackRate === 1.5 && all('.boost').length === 1`, 30);
+  await shot('16-boost.png');
+  await press('touchMove', 300, 300);
+  await press('touchMove', 300, 200);
+  assert.deepEqual(await js(`[all('video')[0].playbackRate, root.querySelector('.feed').scrollTop]`), [1.5, 0], 'a drifting finger keeps the speed and the post');
+  await press('touchEnd');
+  await until(`all('video')[0].playbackRate === 1 && all('.boost').length === 0`, 20);
+  await pause(400);
+  assert.equal(await js(`all('.layer').length`), 0, 'a long hold on the right opens no thread');
+  for (const [x, ms] of [[300, 620], [90, 1100]]) {
+    await press('touchStart', x);
+    await pause(ms);
+    assert.equal(await js(`all('video')[0].playbackRate`), 1);
+    await press('touchEnd');
+    await until(`all('.layer').length === 1`, 20);
+    await pause(400);
+    assert.equal(await js(`all('.layer').length`), 1, 'the thread stays open');
+    await js(`history.back()`);
+    await until(`all('.layer').length === 0`);
+  }
+  await js(`(() => { const v = all('video')[0]; delete v.paused; v.defaultPlaybackRate = v.playbackRate = 1.5; })()`);
   await js(`all('article')[6].scrollIntoView()`);
   await until(`!all('video')[0].getAttribute('src')`);
   await js(`all('article')[0].scrollIntoView()`);
@@ -868,9 +893,9 @@ try {
   pages['/s/'] = `<div class="thread">${Array.from({ length: 40 }, (_, i) => pair(700 - i)).join('')}</div>`;
   await js(`(() => { const seen = window.seen = []; new MutationObserver(m => m.forEach(({ target }) => target.style.backgroundImage && seen.push(target.dataset.src)))
     .observe(root, { subtree: true, attributes: true, attributeFilter: ['style'] }); click('Odśwież'); })()`);
-  await until(`all('article').length === 40 && all('article img:not(.slide-bg)')[0].naturalWidth > 0`);
+  await until(`all('article').length === 40 && all('article img')[0].naturalWidth > 0`);
   await pause(500);
-  const loaded = await js(`all('article img:not(.slide-bg)').filter(i => i.getAttribute('src')).map(i => i.dataset.src.split('/').pop())`);
+  const loaded = await js(`all('article img').filter(i => i.getAttribute('src')).map(i => i.dataset.src.split('/').pop())`);
   assert.ok(loaded.length <= 6 && loaded.every(name => parseInt(name) >= 698), `too many files loaded: ${loaded}`);
   assert.ok(await js(`seen.some(src => src.endsWith('700a.png'))`), 'the thumbnail shows while the picture loads');
 
@@ -1202,7 +1227,7 @@ try {
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
   assert.equal(await js(`root.host.classList.contains('blur-media')`), true, 'blur-media class active');
-  await js(`all('.slide img:not(.slide-bg)')[0].click()`);
+  await js(`all('.slide img')[0].click()`);
   assert.equal(await js(`all('.slide')[0].classList.contains('unblur')`), true, 'tap reveals blurred media');
   // An uncovered picture stays uncovered, so a double tap adds it to favourites.
   const tapAt = async selector => {
@@ -1216,7 +1241,7 @@ try {
   await tapAt(`all('.slide')[0]`);
   await tapAt(`all('.slide')[0]`);
   await until(`all('article')[0].dataset.fav === '1'`, 20);
-  await js(`all('.slide img:not(.slide-bg)')[0].click()`);
+  await js(`all('.slide img')[0].click()`);
   assert.equal(await js(`all('.slide')[0].classList.contains('unblur')`), true, 'another tap does not cover it again');
   // The settings rows that call Android.
   await js(`click('Ustawienia')`);

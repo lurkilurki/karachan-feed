@@ -385,7 +385,7 @@
     :host { --bg: #fffeed; --fg: #835b36; --reply: #835b36; --dim: #6e5237; --solid: #fffdf5f0; --panel: #fffdf5; --line: #d9bfb7; --line-style: solid;
             --mark: #d28c0047; --mark-line: 1px dashed #000; --chip: #fffdf5e6; --green: #789922; --ref: #775533; --ref-line: underline; --accent: #edcf8e; --on-accent: #800000; --on-accent-dim: #6e5237;
             --spoiler-bg: #835b36; --spoiler-open-bg: #f2dca6; --card: #f2deabe6; --card-line: #d4a359;
-            --fade: 255, 254, 237; --fade-mid: 0.86; --fade-top: 0.74; --fade-shadow: 0 0 3px #fffeed; --backdrop: brightness(1.05); --backdrop-opacity: 0.35;
+            --fade: 255, 254, 237; --fade-mid: 0.86; --fade-top: 0.74; --fade-shadow: 0 0 3px #fffeed;
             --meta: #6e5237; --text: #6b4726; --link: #775533; --off: #835b36;
             --pill-bg: #f2dca6; --pill-line: #d9bfb7; --pill-fg: #800000;
             --rail-bg: #fffdf5e0; --rail-line: #d4a359b3; --rail-fg: #835b36; --rail-shadow: #835b3640;
@@ -397,7 +397,7 @@
     :host(.stars) { --bg: #000; --fg: #ccc; --reply: #ccc; --dim: #99aabb; --solid: #000d; --panel: #000c14; --line: #005e7e; --line-style: dotted;
             --mark: #03454ea6; --mark-line: none; --chip: #00151fe6; --green: #88cc44; --ref: #00e7ff; --ref-line: none; --accent: #005e7e; --on-accent: #fff; --on-accent-dim: #dff2f8;
             --spoiler-bg: #005e7e; --spoiler-open-bg: #00151f; --card: #0000008c; --card-line: #005e7e;
-            --fade: 0, 8, 14; --fade-mid: 0.56; --fade-top: 0; --fade-shadow: 0 1px 3px #000; --backdrop: brightness(0.18); --backdrop-opacity: 0.55;
+            --fade: 0, 8, 14; --fade-mid: 0.56; --fade-top: 0; --fade-shadow: 0 1px 3px #000;
             --meta: #b7ccd8; --text: #f0f5f8; --link: #8deeff; --off: #d6e4ec;
             --pill-bg: rgba(0, 94, 126, 0.52); --pill-line: rgba(0, 200, 255, 0.34); --pill-fg: #e8f8ff;
             --rail-bg: rgba(0, 18, 28, 0.72); --rail-line: rgba(255, 255, 255, 0.14); --rail-fg: #f2f8fb; --rail-shadow: rgba(0, 0, 0, 0.35);
@@ -417,10 +417,7 @@
     .media { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; overflow: hidden; overflow: clip; }
     .media.many { overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; }
     .slide { position: relative; flex: 0 0 100%; width: 100%; height: 100%; scroll-snap-align: start; overflow: hidden; }
-    .slide-bg { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; object-fit: cover;
-                transform: scale(1.22); filter: blur(34px) var(--backdrop); opacity: 0; transition: opacity 260ms ease; pointer-events: none; }
-    .slide-bg.ready { opacity: var(--backdrop-opacity); }
-    .slide > img:not(.slide-bg), .slide > video { position: relative; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; background: center / contain no-repeat; }
+    .slide > img, .slide > video { position: relative; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; background: center / contain no-repeat; }
     .problem { position: absolute; top: 40%; right: 24px; left: 24px; text-align: center; background: var(--solid); padding: 12px; border-radius: 12px; }
     .info { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding: 64px 86px 18px 16px; pointer-events: none;
             background: linear-gradient(to top, rgba(var(--fade), 0.92), rgba(var(--fade), var(--fade-mid)) 55%, transparent); text-shadow: var(--fade-shadow); }
@@ -549,6 +546,7 @@
     .thumb span { position: absolute; left: 6px; bottom: 6px; padding: 1px 6px; border-radius: 6px; background: #000a; color: #fff; font-size: 12px; }
     .dots { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); z-index: 2; padding: 2px 10px; border-radius: 999px;
             background: var(--chip); color: var(--fg); font: 600 12px sans-serif; pointer-events: none; }
+    .boost { top: 150px; padding: 6px 16px; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; }
     .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     .tools button { min-width: 0; min-height: 36px; padding: 0 12px; border-radius: 999px; display: inline-flex; align-items: center;
                     gap: 6px; background: var(--btn-bg); border: 1px solid var(--btn-line); color: var(--link);
@@ -565,7 +563,9 @@
     .scrub { position: absolute; top: 58px; left: 12px; right: 12px; z-index: 3; display: flex; align-items: center; gap: 8px;
              padding: 4px 8px; border-radius: 12px; background: var(--chip); }
     .scrub input { flex: 1; min-width: 0; min-height: 32px; accent-color: var(--ref); }
-    .scrub span, .scrub button { min-width: 0; min-height: 32px; padding: 0; color: var(--fg); font-size: 12px; }
+    .scrub span { color: var(--fg); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .scrub button { flex-shrink: 0; min-width: 54px; min-height: 36px; padding: 0 10px; border-radius: 999px;
+                    background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 700; }
     .pill { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 12; padding: 8px 14px; pointer-events: none;
             border-radius: 999px; background: var(--accent); color: var(--on-accent); text-align: center; max-width: 90%; }
     .pill[hidden] { display: none; }
@@ -779,7 +779,7 @@
     el.addEventListener('touchstart', event => {
       if (event.touches.length !== 2 || from) return;
       const slideEl = currentSlide();
-      const mediaEl = slideEl?.querySelector('img:not(.slide-bg), video');
+      const mediaEl = slideEl?.querySelector('img, video');
       if (!mediaEl) return;
       if (event.cancelable) event.preventDefault();
       target = mediaEl;
@@ -926,13 +926,6 @@
     el.dataset.src = url;
     if (thumb) el.dataset.thumb = thumb;
     const box = make('div', { className: 'slide' });
-    if (thumb) {
-      const bg = make('img', { className: 'slide-bg', alt: '', decoding: 'async' });
-      bg.setAttribute('aria-hidden', 'true');
-      bg.dataset.bgSrc = thumb;
-      bg.onload = () => bg.classList.add('ready');
-      box.append(bg);
-    }
     box.append(el);
     if (isVideo) {
       if ('disablePictureInPicture' in el) el.disablePictureInPicture = true;
@@ -1143,31 +1136,63 @@
       let lastTap = null;
       let lastTouchToggle = 0;
       let holdTimer = 0;
-      const cancelHold = () => { clearTimeout(holdTimer); holdTimer = 0; };
+      let holdReady = false; // held long enough for the thread, which waits for the release because a longer hold speeds up the film
+      let boosted = null; // the film sped up while the finger stays down
+      const cancelHold = () => {
+        clearTimeout(holdTimer);
+        holdTimer = 0;
+        holdReady = false;
+        if (!boosted) return;
+        boosted.playbackRate = boosted.defaultPlaybackRate; // the speed chosen with its button
+        boosted = null;
+        el.querySelector('.boost')?.remove();
+      };
+      const openHeld = () => {
+        cancelHold();
+        if (!touchStart || !el.isConnected) return;
+        touchStart = null;
+        lastTap = null;
+        swallowClick = true;
+        buzz();
+        openThread(post);
+      };
+      const boost = film => {
+        if (!touchStart || !el.isConnected || film.paused) return; // the release still opens the thread
+        holdReady = false;
+        lastTap = null;
+        swallowClick = true; // the click of the release would pause the film
+        boosted = film;
+        film.playbackRate = Math.max(1.5, film.defaultPlaybackRate);
+        buzz();
+        el.append(make('div', { className: 'dots boost' }, `${String(film.playbackRate).replace('.', ',')}×`));
+      };
       el.addEventListener('touchstart', event => {
         cancelHold();
         if (event.touches.length !== 1 || ignored(event.target)) { touchStart = null; return; }
         const t = event.touches[0];
         touchStart = { x: t.clientX, y: t.clientY, time: event.timeStamp };
         if (hasThread && event.isTrusted && !(blurMedia && event.target.closest?.('.slide:not(.unblur)'))) {
-          holdTimer = setTimeout(() => {
-            holdTimer = 0;
-            if (!touchStart || !el.isConnected) return;
-            touchStart = null;
-            lastTap = null;
-            swallowClick = true;
-            buzz();
-            openThread(post);
-          }, 480);
+          const film = t.clientX > window.innerWidth / 2 ? [...el.querySelectorAll('video')].find(v => !v.paused) : null;
+          holdTimer = setTimeout(film ? () => {
+            holdReady = true;
+            holdTimer = setTimeout(boost, 400, film);
+          } : openHeld, 480);
         }
       }, { passive: true });
       el.addEventListener('touchmove', event => {
         if (!touchStart || event.touches.length !== 1) { cancelHold(); return; }
+        if (boosted) { // a finger that drifts must not move the feed
+          if (event.cancelable) event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         const t = event.touches[0];
         if (Math.hypot(t.clientX - touchStart.x, t.clientY - touchStart.y) > 12) cancelHold();
-      }, { passive: true });
+      }, { passive: false });
       el.addEventListener('touchcancel', () => { cancelHold(); touchStart = null; }, { passive: true });
       el.addEventListener('touchend', event => {
+        if (holdReady && event.touches.length === 0) { openHeld(); return; }
+        if (boosted) touchStart = null;
         cancelHold();
         if (!event.isTrusted || !touchStart || event.touches.length !== 0 || event.changedTouches.length !== 1) return;
         const start = touchStart;
@@ -1200,8 +1225,6 @@
     const zoomResets = [];
     const loadMedia = target => {
       const { src, thumb } = target.dataset;
-      const bg = target.parentElement?.querySelector('.slide-bg');
-      if (bg && bg.dataset.bgSrc && !bg.getAttribute('src')) bg.src = bg.dataset.bgSrc;
       if (thumb && target.tagName === 'VIDEO') target.poster = thumb;
       else if (thumb && !target.getAttribute('src')) target.style.backgroundImage = `url(${JSON.stringify(thumb)})`;
       if (!target.getAttribute('src') && src) {
@@ -1212,11 +1235,6 @@
     const unloadMedia = target => {
       target._clearProblem?.();
       target.style.backgroundImage = '';
-      const bg = target.parentElement?.querySelector('.slide-bg');
-      if (bg && bg.getAttribute('src')) {
-        bg.classList.remove('ready');
-        bg.removeAttribute('src');
-      }
       if (target.getAttribute('src')) {
         target.removeAttribute('src');
         if (target.tagName === 'VIDEO') target.load();
@@ -1360,7 +1378,7 @@
       const items = posts.map(p => card(p, zoomResets));
       for (const item of items) {
         el.append(item);
-        item.querySelectorAll('.slide > img:not(.slide-bg), .slide > video').forEach(m => near.observe(m));
+        item.querySelectorAll('.slide > img, .slide > video').forEach(m => near.observe(m));
         item.querySelectorAll('.slide > video').forEach(v => visible.observe(v));
       }
       // Measure everything first, then change it, so the browser lays the page out once.
