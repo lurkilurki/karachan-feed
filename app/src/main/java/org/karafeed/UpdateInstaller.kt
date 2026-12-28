@@ -29,17 +29,61 @@ object UpdateInstaller {
     private const val MAX_APK_BYTES = 50L * 1024L * 1024L
     private const val MAX_REDIRECTS = 3
     private const val TIMEOUT_MS = 15_000
+    private val fileLock = Any()
+    @Volatile
+    private var downloadActive = false
 
     private fun updatesDir(context: Context): File = File(context.cacheDir, UPDATES_DIR)
 
     fun cleanupOldApks(context: Context) {
-        try {
-            updatesDir(context).listFiles()?.forEach { file ->
-                if (file.isFile && (file.name.endsWith(".apk") || file.name.endsWith(".part"))) {
-                    file.delete()
+        synchronized(fileLock) {
+            if (downloadActive) return
+            try {
+                updatesDir(context).listFiles()?.forEach { file ->
+                    if (file.isFile && (file.name.endsWith(".apk") || file.name.endsWith(".part"))) {
+                        file.delete()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun isVerifiedApkFile(
+        context: Context,
+        file: File,
+        expectedSha: String?,
+        currentVersion: String,
+    ): Boolean {
+        if (!file.isFile || file.length() <= 4L || file.length() > MAX_APK_BYTES) return false
+        return try {
+            val header = ByteArray(4)
+            val digest = MessageDigest.getInstance("SHA-256")
+            var first = true
+            file.inputStream().use { input ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    if (first) {
+                        if (read < 4) return false
+                        System.arraycopy(buf, 0, header, 0, 4)
+                        first = false
+                    }
+                    digest.update(buf, 0, read)
                 }
             }
+            if (header[0] != 0x50.toByte() || header[1] != 0x4B.toByte() ||
+                header[2] != 0x03.toByte() || header[3] != 0x04.toByte()
+            ) return false
+            if (expectedSha != null) {
+                val actualSha = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
+                if (!actualSha.equals(expectedSha, ignoreCase = true)) return false
+            }
+            val archive = context.packageManager.getPackageArchiveInfo(file.absolutePath, 0) ?: return false
+            archive.packageName == context.packageName && UpdateChecker.isNewer(archive.versionName, currentVersion)
         } catch (_: Exception) {
+            false
         }
     }
 
@@ -55,13 +99,22 @@ object UpdateInstaller {
             return UpdateDownloadResult.Failed("niedozwolony adres APK")
         }
         val dir = updatesDir(context)
-        if (!dir.exists() && !dir.mkdirs()) {
-            return UpdateDownloadResult.Failed("nie można utworzyć folderu tymczasowego")
-        }
         val target = File(dir, "karachan-feed-${update.version}.apk")
         val part = File(dir, "karachan-feed-${update.version}.apk.part")
-        part.delete()
-        target.delete()
+        synchronized(fileLock) {
+            downloadActive = true
+            if (!dir.exists() && !dir.mkdirs()) {
+                downloadActive = false
+                return UpdateDownloadResult.Failed("nie można utworzyć folderu tymczasowego")
+            }
+            if (update.apkSha256 != null && isVerifiedApkFile(context, target, update.apkSha256, currentVersion)) {
+                downloadActive = false
+                onProgress(100)
+                return UpdateDownloadResult.Ready(target)
+            }
+            part.delete()
+            target.delete()
+        }
 
         var conn: HttpURLConnection? = null
         try {
@@ -185,6 +238,7 @@ object UpdateInstaller {
             return UpdateDownloadResult.Failed("błąd pobierania")
         } finally {
             conn?.disconnect()
+            downloadActive = false
         }
     }
 

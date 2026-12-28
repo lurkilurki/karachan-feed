@@ -46,6 +46,7 @@ private const val START = "https://karachan.org/s/"
 private val SITE_ORIGINS = setOf("https://karachan.org", "https://www.karachan.org")
 private const val CRASH_WINDOW_MS = 60_000L
 private const val MAX_CRASH_RECREATES = 3
+private const val OFFICIAL_CERT_SHA256 = "d820955a1844683932131207f7dc13e6d1fd2764a9dfe55bee9d81d42546b676"
 
 private fun isSite(uri: Uri): Boolean {
     val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
@@ -65,6 +66,10 @@ class MainActivity : Activity() {
     private var updateDialog: AlertDialog? = null
     private var downloadDialog: AlertDialog? = null
     private var pendingInstallApk: java.io.File? = null
+    private var waitingForInstallPermission = false
+    private var requiredUpdate: AvailableUpdate? = null
+    private var updateDismissedForSession = false
+    private val isOfficialBuild by lazy { isOfficialSigningCert() }
     private var backCallback: OnBackInvokedCallback? = null
     private var webDestroyed = false
     private val updateCheckRunning = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -86,9 +91,10 @@ class MainActivity : Activity() {
             .replace("@ORIGINS@", SITE_ORIGINS.joinToString(" "))
         saver = MediaSaver(this, saveToken)
         if (savedInstanceState == null) {
+            val hasPendingUpdate = currentVersionName()?.let { UpdateChecker.getRequiredUpdate(prefs, it) } != null
             Thread({
                 saver.cleanupOrphans()
-                UpdateInstaller.cleanupOldApks(this)
+                if (!hasPendingUpdate) UpdateInstaller.cleanupOldApks(this)
             }, "kara-startup-cleanup").apply {
                 isDaemon = true
                 start()
@@ -211,7 +217,36 @@ class MainActivity : Activity() {
         }
         // After a restart feed.js returns to the saved place; the link that once opened the app is old by then.
         web.loadUrl(if (savedInstanceState == null) launchUrl() else START)
+        val currentVersion = currentVersionName()
+        val savedUpdate = if (currentVersion != null) UpdateChecker.getRequiredUpdate(prefs, currentVersion) else null
+        if (savedUpdate != null && currentVersion != null) {
+            requiredUpdate = savedUpdate
+            showUpdateDialog(currentVersion, savedUpdate)
+        }
         if (savedInstanceState == null) checkForUpdates(manual = false)
+    }
+
+    private fun isOfficialSigningCert(): Boolean {
+        return try {
+            val info = packageManager.getPackageInfo(
+                packageName,
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
+            )
+            val signingInfo = info.signingInfo ?: return false
+            val sigs = if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+            if (sigs.isNullOrEmpty()) return false
+            val digest = MessageDigest.getInstance("SHA-256")
+            sigs.any { sig ->
+                val hex = digest.digest(sig.toByteArray()).joinToString("") { "%02x".format(Locale.ROOT, it) }
+                hex.equals(OFFICIAL_CERT_SHA256, ignoreCase = true)
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun currentVersionName(): String? = try {
@@ -237,9 +272,26 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 when (result) {
-                    is UpdateCheckResult.Available -> showUpdateDialog(currentVersion, result.update)
-                    is UpdateCheckResult.UpToDate -> if (manual) {
-                        Toast.makeText(this, "Masz najnowszą wersję (${result.currentVersion})", Toast.LENGTH_SHORT).show()
+                    is UpdateCheckResult.Available -> {
+                        val previous = requiredUpdate
+                        requiredUpdate = result.update
+                        if (previous != null && previous != result.update && downloadDialog?.isShowing != true) {
+                            updateDialog?.dismiss()
+                            updateDialog = null
+                            updateDismissedForSession = false
+                        }
+                        if (manual || !updateDismissedForSession) {
+                            showUpdateDialog(currentVersion, result.update)
+                        }
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        requiredUpdate = null
+                        updateDismissedForSession = false
+                        updateDialog?.dismiss()
+                        updateDialog = null
+                        if (manual) {
+                            Toast.makeText(this, "Masz najnowszą wersję (${result.currentVersion})", Toast.LENGTH_SHORT).show()
+                        }
                     }
                     is UpdateCheckResult.Failed -> if (manual) {
                         Toast.makeText(this, "Nie udało się sprawdzić aktualizacji (${result.reason})", Toast.LENGTH_SHORT).show()
@@ -254,44 +306,59 @@ class MainActivity : Activity() {
     }
 
     private fun showUpdateDialog(currentVersion: String, update: AvailableUpdate) {
-        if (isFinishing || isDestroyed || errorDialog?.isShowing == true ||
-            updateDialog?.isShowing == true || downloadDialog?.isShowing == true
-        ) return
+        if (isFinishing || isDestroyed || updateDialog?.isShowing == true || downloadDialog?.isShowing == true) return
+        errorDialog?.dismiss()
+        errorDialog = null
+        val mandatory = isOfficialBuild
         val canDirectDownload = update.apkUrl != null && UpdateChecker.isAllowedApkUrl(update.apkUrl)
-        updateDialog = AlertDialog.Builder(this)
-            .setTitle("Dostępna nowa wersja: ${update.version}")
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (mandatory) "Wymagana aktualizacja: ${update.version}" else "Dostępna nowa wersja: ${update.version}")
             .setMessage(
-                if (canDirectDownload) {
-                    "Masz wersję $currentVersion. Aplikacja pobierze plik APK bezpośrednio z GitHub Releases i uruchomi instalator."
+                if (mandatory) {
+                    if (canDirectDownload) {
+                        "Masz wersję $currentVersion. Aby dalej korzystać z aplikacji, musisz zainstalować nową wersję — APK zostanie pobrany bezpośrednio z GitHub Releases."
+                    } else {
+                        "Masz wersję $currentVersion. Aby dalej korzystać z aplikacji, pobierz i zainstaluj nową wersję z oficjalnej strony GitHub Releases."
+                    }
                 } else {
-                    "Masz wersję $currentVersion. Nowe wydanie możesz pobrać z oficjalnej strony GitHub Releases."
+                    "Masz wersję $currentVersion (nieoficjalny podpis — aktualizacja wymaga tej samej sygnatury lub reinstalacji)."
                 },
             )
-            .setPositiveButton(if (canDirectDownload) "Pobierz i zainstaluj" else "Pobierz") { _, _ ->
+            .setPositiveButton(if (canDirectDownload) "Pobierz i zainstaluj" else "Pobierz z GitHuba") { _, _ ->
                 updateDialog = null
                 if (canDirectDownload) {
                     startUpdateDownload(currentVersion, update)
-                } else {
-                    openReleaseInBrowser(update.releaseUrl)
+                } else if (!openReleaseInBrowser(update.releaseUrl)) {
+                    showUpdateDialog(currentVersion, update)
                 }
             }
-            .setNeutralButton("Pomiń wersję") { _, _ ->
-                UpdateChecker.skipVersion(prefs, update.version)
+        if (mandatory) {
+            builder.setNegativeButton("Zamknij aplikację") { _, _ ->
                 updateDialog = null
+                finish()
             }
-            .setNegativeButton("Później") { _, _ ->
+            builder.setCancelable(false)
+        } else {
+            builder.setNegativeButton("Później") { _, _ ->
                 updateDialog = null
+                updateDismissedForSession = true
             }
-            .setOnCancelListener { updateDialog = null }
-            .show()
+            builder.setOnCancelListener {
+                updateDialog = null
+                updateDismissedForSession = true
+            }
+        }
+        updateDialog = builder.show()
     }
 
-    private fun openReleaseInBrowser(url: String) {
-        if (!UpdateChecker.isAllowedReleaseUrl(url)) return
-        try {
+    private fun openReleaseInBrowser(url: String): Boolean {
+        if (!UpdateChecker.isAllowedReleaseUrl(url)) return false
+        return try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            true
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, "Brak aplikacji do otwarcia linku", Toast.LENGTH_SHORT).show()
+            false
         }
     }
 
@@ -317,9 +384,10 @@ class MainActivity : Activity() {
         downloadDialog = AlertDialog.Builder(this)
             .setTitle("Aktualizacja Karachan")
             .setView(container)
-            .setNegativeButton("Anuluj") { _, _ ->
+            .setNegativeButton("Zamknij aplikację") { _, _ ->
                 updateDownloadCancelled.set(true)
                 downloadDialog = null
+                finish()
             }
             .setCancelable(false)
             .show()
@@ -349,21 +417,30 @@ class MainActivity : Activity() {
                 downloadDialog = null
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 when (result) {
-                    is UpdateDownloadResult.Ready -> launchPendingApk(result.apkFile)
+                    is UpdateDownloadResult.Ready -> launchPendingApk(currentVersion, update, result.apkFile)
                     UpdateDownloadResult.Cancelled -> Unit
                     is UpdateDownloadResult.Failed -> {
                         errorDialog?.dismiss()
                         errorDialog = AlertDialog.Builder(this)
                             .setTitle("Nie udało się pobrać aktualizacji")
                             .setMessage("Powód: ${result.reason}.")
-                            .setPositiveButton("Otwórz w przeglądarce") { _, _ ->
+                            .setPositiveButton("Spróbuj ponownie") { _, _ ->
                                 errorDialog = null
-                                openReleaseInBrowser(update.releaseUrl)
+                                startUpdateDownload(currentVersion, requiredUpdate ?: update)
                             }
-                            .setNegativeButton("Zamknij") { _, _ ->
+                            .setNeutralButton("Otwórz w przeglądarce") { _, _ ->
                                 errorDialog = null
+                                val target = requiredUpdate ?: update
+                                if (!openReleaseInBrowser(target.releaseUrl)) {
+                                    showUpdateDialog(currentVersion, target)
+                                }
                             }
-                            .setOnCancelListener { errorDialog = null }
+                            .setNegativeButton(if (isOfficialBuild) "Zamknij aplikację" else "Zamknij") { _, _ ->
+                                errorDialog = null
+                                if (isOfficialBuild) finish()
+                                else updateDismissedForSession = true
+                            }
+                            .setCancelable(!isOfficialBuild)
                             .show()
                     }
                 }
@@ -374,13 +451,15 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun launchPendingApk(apkFile: java.io.File) {
+    private fun launchPendingApk(currentVersion: String, update: AvailableUpdate, apkFile: java.io.File) {
         try {
             val launched = UpdateInstaller.launchInstaller(this, apkFile)
             if (launched) {
                 pendingInstallApk = null
+                waitingForInstallPermission = false
             } else {
                 pendingInstallApk = apkFile
+                waitingForInstallPermission = true
                 Toast.makeText(
                     this,
                     "Zezwól aplikacji na instalowanie aktualizacji i wróć",
@@ -389,7 +468,9 @@ class MainActivity : Activity() {
             }
         } catch (e: Exception) {
             pendingInstallApk = null
+            waitingForInstallPermission = false
             Toast.makeText(this, e.message ?: "Nie można uruchomić instalatora", Toast.LENGTH_LONG).show()
+            showUpdateDialog(currentVersion, update)
         }
     }
 
@@ -409,7 +490,7 @@ class MainActivity : Activity() {
     }
 
     private fun showLoadError(view: WebView, retryUrl: String, reason: CharSequence) {
-        if (isFinishing || isDestroyed || errorDialog?.isShowing == true) return
+        if (isFinishing || isDestroyed || (isOfficialBuild && requiredUpdate != null) || errorDialog?.isShowing == true) return
         updateDialog?.dismiss()
         updateDialog = null
         errorDialog = AlertDialog.Builder(this)
@@ -601,9 +682,28 @@ class MainActivity : Activity() {
         super.onResume()
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         if (!webDestroyed) web.onResume()
-        val pending = pendingInstallApk
-        if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls()) {
-            launchPendingApk(pending)
+        val req = requiredUpdate
+        val currentVersion = currentVersionName()
+        if (waitingForInstallPermission) {
+            waitingForInstallPermission = false
+            val pending = pendingInstallApk
+            if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls() &&
+                req != null && currentVersion != null
+            ) {
+                launchPendingApk(currentVersion, req, pending)
+                return
+            }
+            pendingInstallApk = null
+        }
+        if (isOfficialBuild && req != null && !updateDownloadRunning.get() &&
+            updateDialog?.isShowing != true && downloadDialog?.isShowing != true && errorDialog?.isShowing != true
+        ) {
+            if (currentVersion != null && UpdateChecker.isNewer(req.version, currentVersion)) {
+                showUpdateDialog(currentVersion, req)
+            } else {
+                requiredUpdate = null
+                UpdateChecker.clearRequiredUpdate(prefs)
+            }
         }
     }
 

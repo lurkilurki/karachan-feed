@@ -54,14 +54,50 @@
     'Pornografia': { g: 'Gay Bar', s: 'Piękne kobiety' },
   };
   const BOARDS = Object.values(GROUPS).flatMap(Object.keys);
+  const NSFW_BOARDS = new Set(Object.keys(GROUPS['Pornografia']));
+  const STRICT_NSFW_BOARDS = new Set([...NSFW_BOARDS, 'b', 'noc']);
+  const NSFW_TEXT_RE = /(?:^|[^\p{L}\p{N}])(?:nsfw|nsfl|18\+|\+18|porn|porno|pornografi[aię]|hentai|rule\s?34|r34|ecchi|doujin(?:shi)?|lewd|ahegao|gore|snuff|xxx|nudes?|nude|nudity|onlyfans|camwhore|sex\s?tape|sekstape|blowjob|handjob|creampie|bukkake|gangbang|bdsm|fetish|fetysz|erotyk[ai]|erotica|fap(?:ping)?|goon(?:ing|er)?|walenie\s+konia|zdj[eę]ci[ae]\s+nag(?:ie|ich)|nag(?:ie|ich)\s+(?:fot|zdj|kobiet|pa[nń]|dziewcz)\p{L}*)(?:$|[^\p{L}\p{N}])/iu;
   const RANDOM = 'losowe'; // not a board: random thread-starting posts from every board
   const canSave = Boolean(_saver && hostReady);
   let hideSeen = false;
   let feedFilter = 'all';
-  try { hideSeen = localStorage.karaHideSeen === '1'; } catch { /* storage off */ }
+  let nsfwMode = 'show';
+  let nsfwAsked = false;
+  let blurMedia = false;
+  let gayBarChoice = '';
+  let storageOk = true;
+  try { hideSeen = localStorage.karaHideSeen === '1'; } catch { storageOk = false; }
   try {
     if (['all', 'image', 'video', 'text'].includes(localStorage.karaFilter)) feedFilter = localStorage.karaFilter;
-  } catch { /* storage off */ }
+  } catch { storageOk = false; }
+  try {
+    if (['show', 'hide', 'strict'].includes(localStorage.karaNsfw)) {
+      nsfwMode = localStorage.karaNsfw;
+      nsfwAsked = true;
+    }
+    if (localStorage.karaNsfwAsked === '1') nsfwAsked = true;
+  } catch { storageOk = false; }
+  try { blurMedia = localStorage.karaBlurMedia === '1'; } catch { storageOk = false; }
+  try {
+    if (localStorage.karaGayBar === '1' || localStorage.karaGayBar === '0') gayBarChoice = localStorage.karaGayBar;
+  } catch { storageOk = false; }
+  const isBlockedBoard = board => {
+    if (!board) return false;
+    if (board === 'g' && gayBarChoice !== '1') return true;
+    if (nsfwMode === 'show') return false;
+    return nsfwMode === 'strict' ? STRICT_NSFW_BOARDS.has(board) : NSFW_BOARDS.has(board);
+  };
+  const boardOfThread = url => {
+    const u = url ? safeUrl(url) : null;
+    return u ? (safeDecode(u.pathname).split('/')[1] || '') : '';
+  };
+  const isNsfwPost = post => {
+    if (!post) return false;
+    const b = post.board || boardOfThread(post.thread);
+    if (b === 'g' && gayBarChoice !== '1') return true;
+    if (nsfwMode === 'show') return false;
+    return Boolean(isBlockedBoard(b) || post.nsfw || (nsfwMode === 'strict' && post.spoiler));
+  };
 
   const getSession = key => {
     try { return sessionStorage.getItem(key) || ''; } catch { return ''; }
@@ -222,6 +258,11 @@
       const threadPath = threadUrl ? safeDecode(threadUrl.pathname) : '';
       const time = el.querySelector(TIME);
       const id = (el.id || '').replace(/^p/, '');
+      const subject = el.querySelector('.subject')?.textContent.trim() || '';
+      const fileNames = [...el.querySelectorAll('.fileText a[href]')].map(a => a.textContent.trim()).filter(Boolean);
+      const fileUrls = [...files.keys()].map(safeDecode);
+      const spoiler = Boolean(el.querySelector('.fileThumb img.spoiler, .fileThumb img[src*="spoiler"], .fileThumb[data-spoiler]'));
+      const nsfw = NSFW_TEXT_RE.test(`${subject}\n${text}\n${fileNames.join(' ')}\n${fileUrls.join(' ')}`);
       posts.push({
         id,
         op: Boolean(id && threadPath && threadPath.endsWith(`/${id}.html`)),
@@ -231,6 +272,8 @@
         board: threadPath ? (threadPath.split('/')[1] || '') : '',
         time: time?.textContent.trim() || '',
         stamp: Number(time?.dataset.raw) || 0,
+        nsfw,
+        spoiler,
       });
     }
     return posts;
@@ -346,10 +389,44 @@
     .scrub input { flex: 1; min-width: 0; min-height: 32px; accent-color: var(--ref); }
     .scrub span, .scrub button { min-width: 0; min-height: 32px; padding: 0; color: var(--fg); font-size: 12px; }
     .pill { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 8px 14px; pointer-events: none;
-            border-radius: 999px; background: var(--accent); color: var(--on-accent); }
+            border-radius: 999px; background: var(--accent); color: var(--on-accent); text-align: center; max-width: 90%; }
     .pill[hidden] { display: none; }
+    .note { padding: 8px 16px 14px; color: var(--dim); font-size: 13px; line-height: 1.35; }
+    .sheet .prompt-head { min-height: 52px; padding: 12px 16px; }
+    .prompt-step { color: var(--dim); font-size: 13px; font-weight: 600; }
+    .prompt-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .prompt-body .note { padding: 4px 0 0; }
+    .prompt-desc { font-size: 15px; line-height: 1.45; }
+    .choice { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 56px;
+              padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--chip); color: var(--fg); text-align: left; }
+    .choice strong { font-size: 16px; font-weight: 600; }
+    .choice small { font-size: 13px; font-weight: 400; color: var(--dim); line-height: 1.3; }
+    .choice.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .choice.primary small { color: #dff2f8; }
+    :host(.blur-media) .slide:not(.unblur) > img, :host(.blur-media) .slide:not(.unblur) > video { filter: blur(28px) brightness(0.6); transform: scale(1.08); }
+    :host(.blur-media) .slide:not(.unblur)::after { content: 'Ukryte media — dotknij, aby pokazać'; position: absolute; left: 50%; top: 50%;
+            transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 999px; background: var(--chip); color: var(--fg);
+            font: 600 13px sans-serif; pointer-events: none; text-align: center; max-width: 82%; }
+    :host(.blur-media) .thumb:not(.unblur) > img { filter: blur(18px) brightness(0.6); transform: scale(1.12); }
   `);
   root.adoptedStyleSheets = [css];
+  const syncBlur = () => {
+    host.classList.toggle('blur-media', blurMedia);
+    if (blurMedia) root.querySelectorAll('.slide.unblur').forEach(s => s.classList.remove('unblur'));
+  };
+  syncBlur();
+  let noticeTimer = 0;
+  let noticeEl = null;
+  function showNotice(text) {
+    clearTimeout(noticeTimer);
+    noticeEl?.remove();
+    const el = noticeEl = make('div', { className: 'pill' }, text);
+    el.style.zIndex = '6';
+    root.append(el);
+    noticeTimer = setTimeout(() => {
+      if (noticeEl === el) { el.remove(); noticeEl = null; }
+    }, 2400);
+  }
   const mount = () => document.documentElement?.append(host);
   // At document start the page may not have its <html> yet.
   if (document.documentElement) mount();
@@ -377,6 +454,7 @@
     const top = layers[layers.length - 1];
     if (document.hidden || top?.classList.contains('shade') || top?.dataset.aligning === '1') return;
     (top || root).querySelector('.feed')?.querySelectorAll('video[data-visible="1"]:not([data-held="1"])').forEach(v => {
+      if (blurMedia && !v.parentElement?.classList.contains('unblur')) return;
       if (!v.getAttribute('src') && v.dataset.src) v.src = v.dataset.src;
       v.play().catch(() => {});
     });
@@ -636,15 +714,28 @@
       : make('img', { alt: 'Obraz z posta' });
     el.dataset.src = url;
     if (thumb) el.dataset.thumb = thumb;
+    const box = make('div', { className: 'slide' }, el);
     if (isVideo) {
       if ('disablePictureInPicture' in el) el.disablePictureInPicture = true;
       el.onclick = () => {
+        if (blurMedia && !box.classList.contains('unblur')) {
+          box.classList.add('unblur');
+          el.dataset.held = '';
+          if (!el.getAttribute('src') && el.dataset.src) el.src = el.dataset.src;
+          el.play().catch(() => {});
+          return;
+        }
         el.dataset.held = el.paused ? '' : '1'; // paused by hand: playVisible leaves it alone until it is swiped away
         if (el.paused) el.play().catch(() => {});
         else el.pause();
       };
+    } else {
+      el.onclick = event => {
+        if (!blurMedia) return;
+        event.stopPropagation();
+        box.classList.toggle('unblur');
+      };
     }
-    const box = make('div', { className: 'slide' }, el);
     if (isVideo) {
       const clock = seconds => {
         if (!Number.isFinite(seconds)) return '0:00';
@@ -1056,8 +1147,9 @@
     backFallback = setTimeout(() => {
       if (!backing) return;
       backing = false;
-      const top = root.lastElementChild;
-      if (top?.classList.contains('layer')) {
+      const layers = root.querySelectorAll('.layer');
+      const top = layers[layers.length - 1];
+      if (top) {
         top.abort?.abort();
         top.cleanup?.();
         top.remove();
@@ -1079,10 +1171,13 @@
   async function openThread(post, quotedId) {
     const targetUrl = safeUrl(post.thread);
     if (!isHttpUrl(targetUrl) || !isSameOrigin(targetUrl)) return;
+    const threadBoard = boardOfThread(targetUrl.href) || post.board;
     const list = make('div', { className: 'posts' }, make('div', { className: 'row' }, 'Wczytywanie wątku…'));
     const title = make('strong', {}, 'Wątek');
     const sort = button('', () => { newestFirst = !newestFirst; render(); });
     let posts = [];
+    let hiddenCount = 0;
+    const hiddenIds = new Set();
     let inFlight = false;
     let loaded = false;
     const rows = new Map();
@@ -1102,20 +1197,61 @@
     layer.abort = new _AbortController();
     layer.thread = { thread: targetUrl.href, id: quotedId || '' };
     openLayer(layer);
+    const disableNsfwAndLoad = () => {
+      if (threadBoard === 'g') {
+        gayBarChoice = '1';
+        try { localStorage.karaGayBar = '1'; } catch { /* storage off */ }
+      }
+      nsfwMode = 'show';
+      try { localStorage.karaNsfw = 'show'; } catch { /* storage off */ }
+      sort.hidden = false;
+      load();
+    };
     const load = async () => {
       if (inFlight || layer.abort.signal.aborted || !layer.isConnected) return;
+      if (isBlockedBoard(threadBoard)) {
+        sort.hidden = true;
+        title.textContent = 'Wątek ukryty';
+        const onlyGayHidden = threadBoard === 'g' && nsfwMode === 'show' && gayBarChoice !== '1';
+        replace(list, make('div', { className: 'row' },
+          onlyGayHidden
+            ? 'Ten wątek należy do działu /g/ (Gay Bar), który jest obecnie ukryty.'
+            : `Ten wątek należy do działu /${threadBoard}/, który jest ukryty w trybie bez NSFW.`,
+          make('div', { className: 'tools' }, button(onlyGayHidden ? 'Pokaż dział /g/' : 'Wyłącz tryb bez NSFW', disableNsfwAndLoad))));
+        return;
+      }
       inFlight = true;
       replace(list, make('div', { className: 'row' }, 'Wczytywanie wątku…'));
       try {
         const fetched = parsePosts(await fetchDoc(targetUrl.href, layer.abort.signal), targetUrl.href);
         if (layer.abort.signal.aborted || !layer.isConnected) return;
-        posts = fetched;
+        const opPost = fetched.find(p => p.op) || fetched[0];
+        if (opPost && isNsfwPost(opPost)) {
+          sort.hidden = true;
+          title.textContent = 'Wątek ukryty';
+          replace(list, make('div', { className: 'row' },
+            'Ten wątek został ukryty przez filtr NSFW.',
+            make('div', { className: 'tools' }, button('Wyłącz tryb bez NSFW', disableNsfwAndLoad))));
+          return;
+        }
+        sort.hidden = false;
+        hiddenIds.clear();
+        posts = [];
+        for (const p of fetched) {
+          if (isNsfwPost(p)) {
+            if (p.id) hiddenIds.add(p.id);
+          } else {
+            posts.push(p);
+          }
+        }
+        hiddenCount = fetched.length - posts.length;
         loaded = true;
         rows.clear();
         byPostId.clear();
         const jump = (id, url) => {
           const row = byPostId.get(id);
           if (!row) {
+            if (hiddenIds.has(id)) { showNotice(`Post >>${id} został ukryty przez filtr NSFW.`); return; }
             if (url && url !== targetUrl.href) openThread({ id, thread: url }, id);
             return;
           }
@@ -1125,7 +1261,8 @@
             row.scrollIntoView({ block: 'center' });
             requestAnimationFrame(() => row.scrollIntoView({ block: 'center' }));
           };
-          if (root.lastElementChild !== layer) goBack(apply); // tapped in the full-screen viewer above
+          const layers = root.querySelectorAll('.layer');
+          if (layers[layers.length - 1] !== layer) goBack(apply); // tapped in the full-screen viewer above
           else apply();
         };
         posts.forEach((p, idx) => {
@@ -1145,7 +1282,7 @@
           rows.set(rowKey, row);
           if (p.id && !byPostId.has(p.id)) byPostId.set(p.id, row);
         });
-        title.textContent = `Posty: ${rows.size}`;
+        title.textContent = hiddenCount > 0 ? `Posty: ${rows.size} · ukryto NSFW: ${hiddenCount}` : `Posty: ${rows.size}`;
         render();
         byPostId.get(post.id)?.classList.add('target');
         if (quotedId) jump(quotedId);
@@ -1162,7 +1299,7 @@
   }
 
   function openViewer(posts, start, url, jump) {
-    const withMedia = posts.filter(p => p.files.size).map(p => ({ ...p, share: postUrl(p), markThread: p.thread, thread: '', onRef: jump }));
+    const withMedia = posts.filter(p => p.files.size && !isNsfwPost(p)).map(p => ({ ...p, share: postUrl(p), markThread: p.thread, thread: '', onRef: jump }));
     const startIdx = withMedia.findIndex(p => p.id === start.id);
     if (startIdx < 0) return;
     const viewer = makeFeed();
@@ -1213,15 +1350,22 @@
     const cleanThread = isHttpUrl(thread) && isSameOrigin(thread) ? thread.href.split('#')[0] : '';
     const html = typeof raw.html === 'string' ? raw.html : '';
     if (!html && !files.size) return null;
+    const board = typeof raw.board === 'string' && BOARDS.includes(raw.board) ? raw.board : '';
+    const nsfw = typeof raw.nsfw === 'boolean' ? raw.nsfw : Boolean(
+      (html && NSFW_TEXT_RE.test(html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]*>/gi, ' ')))
+      || [...files.keys()].some(u => NSFW_TEXT_RE.test(safeDecode(u)))
+    );
     return {
       id: typeof raw.id === 'string' ? raw.id : '',
       op: Boolean(raw.op),
       files,
       html,
       thread: cleanThread,
-      board: typeof raw.board === 'string' && BOARDS.includes(raw.board) ? raw.board : '',
+      board,
       time: typeof raw.time === 'string' ? raw.time : '',
       stamp: Number.isFinite(raw.stamp) ? raw.stamp : 0,
+      nsfw,
+      spoiler: Boolean(raw.spoiler),
     };
   }
 
@@ -1396,7 +1540,7 @@
     }
 
     async function next() {
-      const eligiblePool = () => BOARDS.filter(b => b !== '*' && !emptyBoards.has(b) && !drainedBoards.has(b) && !(boardBuffer.get(b)?.length));
+      const eligiblePool = () => BOARDS.filter(b => b !== '*' && !isBlockedBoard(b) && !emptyBoards.has(b) && !drainedBoards.has(b) && !(boardBuffer.get(b)?.length));
       const readyCount = bufferedBoards().length;
       if (readyCount >= 2) {
         const batch = drain(6, 3);
@@ -1542,11 +1686,92 @@
         heading.hidden = Boolean(q) && !any;
       }
     });
-    list.append(find, row(RANDOM, '🎲', 'Losowe posty ze wszystkich działów'));
+    list.append(find, row(RANDOM, '🎲', nsfwMode === 'show' ? 'Losowe posty ze wszystkich działów' : 'Losowe posty (bez ukrytych NSFW)'));
     for (const [group, boards] of Object.entries(GROUPS)) {
-      list.append(make('h3', {}, group), ...Object.entries(boards).map(([name, title]) => row(name, `/${name}/`, title)));
+      const visibleBoards = Object.entries(boards).filter(([name]) => !isBlockedBoard(name));
+      if (!visibleBoards.length) continue;
+      list.append(make('h3', {}, group), ...visibleBoards.map(([name, title]) => row(name, `/${name}/`, title)));
     }
     openSheet('Działy', list);
+  }
+
+  function openPreferencesPrompt(board) {
+    const titleEl = make('strong', {}, '');
+    const stepEl = make('span', { className: 'prompt-step' }, '');
+    const bodyEl = make('div', { className: 'posts' });
+    const header = make('header', { className: 'prompt-head' }, titleEl, stepEl);
+    const layer = make('div', { className: 'layer shade' },
+      make('section', { className: 'sheet' }, header, bodyEl));
+    const choiceCard = (label, desc, onclick, primary = false) =>
+      make('button', { className: primary ? 'choice primary' : 'choice', onclick },
+        make('strong', {}, label), make('small', {}, desc));
+    const totalSteps = !gayBarChoice && !nsfwAsked ? 2 : 1;
+    let finished = false;
+    let changedGayBar = false;
+    const refreshAfter = () => {
+      const target = isBlockedBoard(board) ? RANDOM : board;
+      if (target !== board || nsfwMode !== 'show' || board === '*' || board === RANDOM || board === 'g' || board === 's') {
+        showBoard(target);
+      }
+    };
+    const finish = () => {
+      finished = true;
+      goBack(refreshAfter);
+    };
+    layer.cleanup = () => {
+      if (!finished && changedGayBar) {
+        setTimeout(() => {
+          if (!root.querySelector('.layer') && current) refreshAfter();
+        }, 0);
+      }
+    };
+    const renderNsfwStep = () => {
+      titleEl.textContent = 'Ustawienia NSFW';
+      stepEl.textContent = `${totalSteps}/${totalSteps}`;
+      const pick = mode => {
+        nsfwMode = mode;
+        nsfwAsked = true;
+        try {
+          localStorage.karaNsfw = mode;
+          localStorage.karaNsfwAsked = '1';
+        } catch { /* storage off */ }
+        finish();
+      };
+      const showDesc = gayBarChoice === '0'
+        ? 'Oglądaj normalne treści NSFW, np. /s/. Dział /g/ pozostanie ukryty.'
+        : 'Pokazuje wszystkie treści NSFW bez filtrowania.';
+      replace(bodyEl,
+        make('div', { className: 'prompt-body' },
+          make('div', { className: 'prompt-desc' },
+            gayBarChoice === '0'
+              ? 'Jak filtrować pozostałe treści NSFW? Dział /g/ (Gay Bar) pozostanie ukryty zgodnie z Twoim wyborem.'
+              : 'Jak filtrować treści NSFW w feedzie, Losowe, /*/ oraz w wątkach?'),
+          choiceCard('NSFW: Pokazuj', showDesc, () => pick('show')),
+          choiceCard('NSFW: Ukryj', 'Blokuje działy /s/ i /g/ oraz posty i odpowiedzi oznaczone jako NSFW / 18+.', () => pick('hide')),
+          choiceCard('NSFW: Maksymalny', 'Wszystko jak wyżej + ukrywa całe działy /b/, /noc/ i obrazki spoiler.', () => pick('strict')),
+          make('div', { className: 'note' }, 'Filtr blokuje wybrane działy i oznaczone treści tekstowe; nie skanuje pikseli nieoznaczonych plików. Możesz to później zmienić w menu Widok.')));
+    };
+    const renderGayBarStep = () => {
+      titleEl.textContent = 'Dział /g/ (Gay Bar)';
+      stepEl.textContent = `1/${totalSteps}`;
+      const answer = show => {
+        if (gayBarChoice !== (show ? '1' : '0')) changedGayBar = true;
+        gayBarChoice = show ? '1' : '0';
+        try { localStorage.karaGayBar = gayBarChoice; } catch { /* storage off */ }
+        if (!nsfwAsked) renderNsfwStep();
+        else finish();
+      };
+      replace(bodyEl,
+        make('div', { className: 'prompt-body' },
+          make('div', { className: 'prompt-desc' },
+            'Czy chcesz widzieć treści z działu /g/ (Gay Bar) w feedzie Losowe, /*/ oraz na liście działów?'),
+          choiceCard('Nie, ukryj', 'Ukrywa treści z /g/ niezależnie od ustawienia innych działów NSFW.', () => answer(false), true),
+          choiceCard('Tak, pokazuj', 'Pokazuje treści z /g/ (o ile tryb NSFW na to pozwala).', () => answer(true)),
+          make('div', { className: 'note' }, 'Możesz to później w każdej chwili zmienić w menu Widok.')));
+    };
+    if (!gayBarChoice) renderGayBarStep();
+    else renderNsfwStep();
+    openLayer(layer);
   }
 
   function openView(board) {
@@ -1560,8 +1785,50 @@
       if (active) el.setAttribute('aria-current', 'page');
       return el;
     };
+    const chooseNsfw = (mode, label) => {
+      const active = nsfwMode === mode;
+      const el = button(active ? `✓ ${label}` : label, () => {
+        nsfwMode = mode;
+        nsfwAsked = true;
+        try {
+          localStorage.karaNsfw = mode;
+          localStorage.karaNsfwAsked = '1';
+        } catch { /* storage off */ }
+        goBack(() => showBoard(isBlockedBoard(board) ? RANDOM : board));
+      }, 'board');
+      if (active) el.setAttribute('aria-current', 'page');
+      return el;
+    };
+    const gayBlockedByNsfw = nsfwMode !== 'show';
+    const gayBarBtn = button(
+      gayBlockedByNsfw
+        ? 'Dział /g/ (Gay Bar): ukryty przez tryb NSFW'
+        : (gayBarChoice === '1' ? 'Dział /g/ (Gay Bar): widoczny' : 'Dział /g/ (Gay Bar): ukryty'),
+      () => {
+        if (gayBlockedByNsfw) {
+          showNotice('Aby pokazać /g/, ustaw „NSFW: Pokazuj”.');
+          return;
+        }
+        gayBarChoice = gayBarChoice === '1' ? '0' : '1';
+        try { localStorage.karaGayBar = gayBarChoice; } catch { /* storage off */ }
+        goBack(() => showBoard(isBlockedBoard(board) ? RANDOM : board));
+      },
+      'board',
+    );
+    if (gayBlockedByNsfw) {
+      gayBarBtn.style.opacity = '0.6';
+      gayBarBtn.setAttribute('aria-disabled', 'true');
+    }
+    const blurBtn = button(blurMedia ? 'Rozmywaj multimedia: wł.' : 'Rozmywaj multimedia: wył.', () => {
+      blurMedia = !blurMedia;
+      try { localStorage.karaBlurMedia = blurMedia ? '1' : '0'; } catch { /* storage off */ }
+      syncBlur();
+      if (blurMedia) pauseAll();
+      else playVisible();
+      blurBtn.textContent = blurMedia ? 'Rozmywaj multimedia: wł.' : 'Rozmywaj multimedia: wył.';
+    }, 'board');
     const scope = board === RANDOM
-      ? 'Tryb: Losowe (wszystkie działy)'
+      ? (nsfwMode === 'show' && gayBarChoice === '1' ? 'Tryb: Losowe (wszystkie działy)' : 'Tryb: Losowe (filtr NSFW włączony)')
       : `Tryb: /${board}/ (od najnowszych)`;
     openSheet('Widok', make('div', { className: 'posts' },
       make('h3', {}, scope),
@@ -1574,6 +1841,13 @@
         try { localStorage.karaHideSeen = hideSeen ? '1' : '0'; } catch { /* storage off */ }
         goBack(() => showBoard(board));
       }, 'board'),
+      make('h3', {}, 'Ochrona NSFW'),
+      chooseNsfw('show', 'NSFW: Pokazuj'),
+      chooseNsfw('hide', 'NSFW: Ukryj (bez /s/ i /g/)'),
+      chooseNsfw('strict', 'NSFW: Maksymalny (bez /b/, /noc/, spoilerów)'),
+      gayBarBtn,
+      blurBtn,
+      make('div', { className: 'note' }, 'Filtr blokuje wybrane działy i oznaczone treści tekstowe; nie skanuje pikseli nieoznaczonych plików. Do pełnej osłony włącz rozmywanie.'),
       hostReady ? button('Otwieraj linki karachan.org w tej aplikacji…', event => {
         if (event.isTrusted) _host.openLinkSettings(SAVE_TOKEN);
       }, 'board') : '',
@@ -1584,13 +1858,23 @@
 
   function openBooks() {
     const books = loadBooks();
+    const visibleBooks = books.filter(item => {
+      const b = item.board || boardOfThread(item.thread);
+      return !isBlockedBoard(b) && !(nsfwMode !== 'show' && NSFW_TEXT_RE.test(item.title || ''));
+    });
+    const hiddenBooks = books.length - visibleBooks.length;
     const list = make('div', { className: 'posts' });
-    if (!books.length) list.append(make('div', { className: 'row' }, 'Brak zakładek.'));
-    for (const item of books) {
+    if (!visibleBooks.length) {
+      list.append(make('div', { className: 'row' },
+        hiddenBooks > 0 ? `Brak widocznych zakładek (ukryto NSFW: ${hiddenBooks}).` : 'Brak zakładek.'));
+    } else if (hiddenBooks > 0) {
+      list.append(make('div', { className: 'note' }, `Ukryto zakładek NSFW: ${hiddenBooks}`));
+    }
+    for (const item of visibleBooks) {
       const label = item.title || item.id || 'Wątek';
       list.append(make('button', {
         className: 'board',
-        onclick: () => goBack(() => openThread({ id: item.id, thread: item.thread }, item.id)),
+        onclick: () => goBack(() => openThread({ id: item.id, thread: item.thread, board: item.board }, item.id)),
       }, make('b', {}, item.board ? `/${item.board}/` : '★'), label));
     }
     openSheet('Zakładki', list);
@@ -1711,6 +1995,7 @@
     }
 
     const passes = p => {
+      if (isNsfwPost(p)) return false;
       if (feedFilter === 'image') return [...p.files.keys()].some(u => !isVideoUrl(u));
       if (feedFilter === 'video') return [...p.files.keys()].some(isVideoUrl);
       if (feedFilter === 'text') return p.files.size === 0;
@@ -1718,7 +2003,7 @@
     };
     const unseen = posts => posts.filter(p => passes(p) && !seen.has(key(p)) && seen.add(key(p)));
     const randomDeck = board === RANDOM ? createRandomDeck({
-      passes, isDuplicate, markShown, signal: state.abort.signal, filterActive: feedFilter !== 'all',
+      passes, isDuplicate, markShown, signal: state.abort.signal, filterActive: feedFilter !== 'all' || nsfwMode !== 'show',
     }) : null;
     const resetRandom = () => { clearRecentSeen(); showBoard(RANDOM); };
 
@@ -1831,7 +2116,7 @@
     const more = new IntersectionObserver(entries => entries[entries.length - 1].isIntersecting && loadMore(),
       { root: feed.el, rootMargin: '300% 0px' });
 
-    const tabs = [RANDOM, '*', 's'];
+    const tabs = nsfwMode === 'show' ? [RANDOM, '*', 's'] : [RANDOM, '*'];
     const tab = (name, label, action = () => showBoard(name)) => {
       const el = button(label, action);
       if (name === board) el.setAttribute('aria-current', 'page');
@@ -1839,7 +2124,8 @@
     };
     feed.el.append(status);
     replace(root, feed.el, make('nav', {},
-      tab(RANDOM, 'Losowe'), tab('*', '/*/'), tab('s', '/s/'),
+      tab(RANDOM, 'Losowe'), tab('*', '/*/'),
+      ...(nsfwMode === 'show' ? [tab('s', '/s/')] : []),
       tabs.includes(board) ? button('Działy ▾', () => openBoardList(board)) : tab(board, `/${board}/ ▾`, () => openBoardList(board)),
       Object.assign(button('↻', () => showBoard(board)), { ariaLabel: 'Odśwież' }),
       button('Widok', () => openView(board)),
@@ -1851,9 +2137,34 @@
       more.disconnect();
       feed.destroy();
     };
+    if (isBlockedBoard(board)) {
+      observerPaused = true;
+      more.disconnect();
+      const onlyGayHidden = board === 'g' && nsfwMode === 'show' && gayBarChoice !== '1';
+      const extra = nsfwMode === 'strict' && !NSFW_BOARDS.has(board) ? ' (maksymalny)' : '';
+      replace(status, message(
+        onlyGayHidden
+          ? 'Dział /g/ (Gay Bar) jest obecnie ukryty.'
+          : `Dział /${board}/ jest ukryty, bo tryb bez NSFW${extra} jest włączony.`,
+        button('Przejdź do Losowe', () => showBoard(RANDOM), 'primary'),
+        button(onlyGayHidden ? 'Pokaż dział /g/' : 'Wyłącz tryb bez NSFW', () => {
+          if (onlyGayHidden) {
+            gayBarChoice = '1';
+            try { localStorage.karaGayBar = '1'; } catch { /* storage off */ }
+          } else {
+            nsfwMode = 'show';
+            try { localStorage.karaNsfw = 'show'; } catch { /* storage off */ }
+          }
+          showBoard(board);
+        })));
+      return;
+    }
     if (!saved) return loadMore();
-    addPosts(saved.posts);
-    feed.el.scrollTop = saved.index * feed.el.clientHeight;
+    const safePosts = saved.posts.filter(p => !isNsfwPost(p));
+    if (!safePosts.length) return loadMore();
+    const safeIndex = Math.max(0, Math.min(saved.posts.slice(0, saved.index).filter(p => !isNsfwPost(p)).length, safePosts.length - 1));
+    addPosts(safePosts);
+    feed.el.scrollTop = safeIndex * feed.el.clientHeight;
   }
 
   // ---------- Start ----------
@@ -1945,13 +2256,17 @@
       const saved = savedPlace();
       history.replaceState({ layer: 0 }, ''); // a reload may have kept the state of a layer that no longer exists
       const storedBoard = getSession('karaBoard');
-      const board = openedBoard || (isBoardName(storedBoard) ? storedBoard : RANDOM);
+      const rawBoard = openedBoard || (isBoardName(storedBoard) ? storedBoard : RANDOM);
+      const board = !openedBoard && isBlockedBoard(rawBoard) ? RANDOM : rawBoard;
+      const safeSaved = saved && !isBlockedBoard(saved.board) ? saved : null;
       const usable = boardPage || (!openedBoard && isIndexDoc);
-      const doc = !saved && usable && board === pathBoard && document.querySelector(POST) ? document.cloneNode(true) : null;
-      const shown = saved ? showBoard(saved.board, null, saved) : showBoard(board, doc, null, doc ? boardPage : 0); // a page that is gone has no posts: start from the first
-      if (saved?.thread) openThread(saved.thread, saved.thread.id);
-      else if (!saved && deepThreadMatch) {
-        openThread({ id: deepHash || deepThreadMatch[2], thread: location.href.split('#')[0] }, deepHash || deepThreadMatch[2]);
+      const doc = !safeSaved && usable && board === pathBoard && !isBlockedBoard(board) && document.querySelector(POST) ? document.cloneNode(true) : null;
+      const shown = safeSaved ? showBoard(safeSaved.board, null, safeSaved) : showBoard(board, doc, null, doc ? boardPage : 0); // a page that is gone has no posts: start from the first
+      if (safeSaved?.thread && !isBlockedBoard(boardOfThread(safeSaved.thread.thread))) openThread(safeSaved.thread, safeSaved.thread.id);
+      else if (!safeSaved && deepThreadMatch) {
+        openThread({ id: deepHash || deepThreadMatch[2], thread: location.href.split('#')[0], board: deepThreadMatch[1] }, deepHash || deepThreadMatch[2]);
+      } else if (storageOk && (!gayBarChoice || !nsfwAsked) && !root.querySelector('.layer')) {
+        openPreferencesPrompt(safeSaved?.board || board);
       }
       return shown;
     };

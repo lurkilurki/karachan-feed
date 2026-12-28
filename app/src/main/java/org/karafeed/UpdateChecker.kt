@@ -39,6 +39,10 @@ object UpdateChecker {
 
     private const val KEY_LAST_CHECK = "update_last_check_ms"
     private const val KEY_SKIPPED_VERSION = "update_skipped_version"
+    private const val KEY_REQUIRED_VERSION = "update_required_version"
+    private const val KEY_REQUIRED_RELEASE_URL = "update_required_release_url"
+    private const val KEY_REQUIRED_APK_URL = "update_required_apk_url"
+    private const val KEY_REQUIRED_APK_SHA256 = "update_required_apk_sha256"
 
     private val VERSION_PATTERN = Regex("^(\\d+(?:\\.\\d+){0,3})$")
     private val RELEASE_PATH_PATTERN = Regex("^/$REPO_PATH/releases/(?:latest|tag/[A-Za-z0-9._-]+)$")
@@ -122,15 +126,59 @@ object UpdateChecker {
         return Triple(version, resolved, apkUrl)
     }
 
-    fun skipVersion(prefs: SharedPreferences, version: String) {
-        val normalized = normalizeVersion(version) ?: return
-        prefs.edit().putString(KEY_SKIPPED_VERSION, normalized).apply()
+    fun saveRequiredUpdate(prefs: SharedPreferences, update: AvailableUpdate) {
+        val version = normalizeVersion(update.version) ?: return
+        if (!isAllowedReleaseUrl(update.releaseUrl)) return
+        val apkUrl = update.apkUrl?.takeIf { isAllowedApkUrl(it) }
+        val existingVersion = normalizeVersion(prefs.getString(KEY_REQUIRED_VERSION, null))
+        val existingSha = if (existingVersion == version) {
+            parseSha256Digest(prefs.getString(KEY_REQUIRED_APK_SHA256, null))
+        } else {
+            null
+        }
+        val sha256 = parseSha256Digest(update.apkSha256) ?: existingSha
+        prefs.edit()
+            .putString(KEY_REQUIRED_VERSION, version)
+            .putString(KEY_REQUIRED_RELEASE_URL, update.releaseUrl)
+            .putString(KEY_REQUIRED_APK_URL, apkUrl)
+            .putString(KEY_REQUIRED_APK_SHA256, sha256)
+            .remove(KEY_SKIPPED_VERSION)
+            .remove(KEY_LAST_CHECK)
+            .apply()
+    }
+
+    fun getRequiredUpdate(prefs: SharedPreferences, currentVersion: String?): AvailableUpdate? {
+        val current = normalizeVersion(currentVersion) ?: return null
+        val version = normalizeVersion(prefs.getString(KEY_REQUIRED_VERSION, null)) ?: return null
+        if (!isNewer(version, current)) {
+            clearRequiredUpdate(prefs)
+            return null
+        }
+        val releaseUrl = prefs.getString(KEY_REQUIRED_RELEASE_URL, null)
+        if (!isAllowedReleaseUrl(releaseUrl)) {
+            clearRequiredUpdate(prefs)
+            return null
+        }
+        val apkUrl = prefs.getString(KEY_REQUIRED_APK_URL, null)?.takeIf { isAllowedApkUrl(it) }
+        val sha256 = parseSha256Digest(prefs.getString(KEY_REQUIRED_APK_SHA256, null))
+        return AvailableUpdate(version = version, releaseUrl = releaseUrl!!, apkUrl = apkUrl, apkSha256 = sha256)
+    }
+
+    fun clearRequiredUpdate(prefs: SharedPreferences) {
+        prefs.edit()
+            .remove(KEY_REQUIRED_VERSION)
+            .remove(KEY_REQUIRED_RELEASE_URL)
+            .remove(KEY_REQUIRED_APK_URL)
+            .remove(KEY_REQUIRED_APK_SHA256)
+            .remove(KEY_SKIPPED_VERSION)
+            .apply()
     }
 
     fun check(prefs: SharedPreferences, currentVersion: String?, force: Boolean = false): UpdateCheckResult {
         val current = normalizeVersion(currentVersion) ?: return UpdateCheckResult.Failed("nieznana wersja")
         val now = System.currentTimeMillis()
-        if (!force) {
+        val hasRequired = getRequiredUpdate(prefs, current) != null
+        if (!force && !hasRequired) {
             val lastCheck = prefs.getLong(KEY_LAST_CHECK, 0L)
             if (lastCheck in 1..now && now - lastCheck < CHECK_INTERVAL_MS) return UpdateCheckResult.Skipped
         }
@@ -144,16 +192,14 @@ object UpdateChecker {
             apiResult
         }
 
-        if (outcome !is UpdateCheckResult.Failed) {
-            prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
-        } else {
-            Log.w(TAG, "update check failed: ${outcome.reason}")
-        }
-
-        if (outcome is UpdateCheckResult.Available && !force) {
-            if (prefs.getString(KEY_SKIPPED_VERSION, null) == outcome.update.version) {
-                return UpdateCheckResult.Skipped
+        when (outcome) {
+            is UpdateCheckResult.Available -> saveRequiredUpdate(prefs, outcome.update)
+            is UpdateCheckResult.UpToDate -> {
+                clearRequiredUpdate(prefs)
+                prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
             }
+            is UpdateCheckResult.Failed -> Log.w(TAG, "update check failed: ${outcome.reason}")
+            UpdateCheckResult.Skipped -> Unit
         }
         return outcome
     }

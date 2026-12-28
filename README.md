@@ -18,7 +18,7 @@ Aplikacja jest celowo mała i składa się z czterech głównych części:
 - **Host Android** — `MainActivity.kt` zarządza WebView, pionową orientacją ekranu, paskami systemowymi, deep linkami, cyklem życia aplikacji, nawigacją wstecz oraz akcjami natywnymi chronionymi tokenem.
 - **UI feedu** — `app/src/main/assets/feed.js` działa na obsługiwanych originach Karachana. Odczytuje HTML strony, buduje feed w Shadow DOM i w razie potrzeby pobiera kolejne strony działów oraz wątków.
 - **Zapisywanie mediów** — `MediaSaver.kt` strumieniuje pobrane pliki do Android MediaStore. Ogranicza rozmiar i liczbę równoczesnych zapisów, sanityzuje nazwy, sprawdza sygnatury plików (magic bytes) i usuwa niekompletne pliki.
-- **Aktualizacje w aplikacji** — `UpdateChecker.kt` i `UpdateInstaller.kt` sprawdzają najnowsze wydanie na GitHub Releases (raz na 6 godzin przy starcie oraz ręcznie z menu **Widok → Sprawdź aktualizacje**), pobierają plik APK bezpośrednio w aplikacji z weryfikacją `SHA-256`, nazwy pakietu i wersji, a następnie uruchamiają systemowy instalator Androida (Android dodatkowo weryfikuje zgodność certyfikatu podpisu). Wymaga uprawnienia `REQUEST_INSTALL_PACKAGES` (używanego wyłącznie do tej funkcji).
+- **Aktualizacje w aplikacji** — `UpdateChecker.kt` i `UpdateInstaller.kt` sprawdzają najnowsze wydanie na GitHub Releases (raz na 6 godzin przy starcie oraz ręcznie z menu **Widok → Sprawdź aktualizacje**), pobierają plik APK bezpośrednio w aplikacji z weryfikacją `SHA-256`, nazwy pakietu i wersji, a następnie uruchamiają systemowy instalator Androida (Android dodatkowo weryfikuje zgodność certyfikatu podpisu). W oficjalnie podpisanych wydaniach wykrytej aktualizacji nie można pominąć — do czasu jej zainstalowania aplikacja pozostaje zablokowana (z opcją zamknięcia lub ponowienia pobierania); lokalne buildy podpisane innym kluczem mogą odłożyć aktualizację. Wymaga uprawnienia `REQUEST_INSTALL_PACKAGES` (używanego wyłącznie do tej funkcji).
 
 Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót do istniejącej sesji przywraca zapisany dział, pozycję i otwarty wątek. Zewnętrzne linki do działów i wątków są akceptowane wyłącznie dla `karachan.org` i `www.karachan.org`.
 
@@ -33,6 +33,7 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 - Zapisywanie pozycji czytania (wraz ze stanem otwartego wątku) i ograniczony cache offline feedu (do 20 postów).
 - Opcjonalne ukrywanie wcześniej obejrzanych postów oraz kompaktowa ochrona przed powtórkami (do 1 200 ID) w `Losowe` (resetowana przez **Losuj od nowa**).
 - Filtry widoku (`Wszystko`, `Obrazki`, `Wideo`, `Tekst`) z wyraźnie zaznaczonym aktywnym filtrem i bieżącym trybem (`Losowe` vs dział).
+- Tryb ochrony NSFW (`NSFW: Pokazuj`, `NSFW: Ukryj (bez /s/ i /g/)`, `NSFW: Maksymalny (bez /b/, /noc/, spoilerów)`), jednorazowe pytania przy pierwszym uruchomieniu po aktualizacji (najpierw o widoczność działu `/g/` — Gay Bar, potem o ustawienie NSFW, co pozwala np. oglądać `/s/` bez `/g/`) oraz opcjonalne rozmywanie multimediów (`Rozmywaj multimedia`) do momentu tapnięcia. Wszystko działa w feedach, `Losowe`, `/*/`, panelu wątku, przeglądarce mediów, zakładkach i cache offline. Filtr nie skanuje pikseli nieoznaczonych plików.
 
 ### Multimedia
 - Feed obrazków i wideo z poziomymi karuzelami dla postów z wieloma plikami.
@@ -72,7 +73,7 @@ Bez nich build release jest podpisywany lokalnym kluczem debug, co wystarcza do 
 Zestaw testów uruchamia faktyczny plik `feed.js` w headless Chrome na lokalnym, syntetycznym dziale. Obejmuje m.in.:
 - parsowanie i renderowanie feedu, nawigację, historię oraz gesty dotykowe,
 - leniwe ładowanie mediów, mostki zapisywania/udostępniania, tryb offline i ograniczony rozmiar cache,
-- zakładki, filtry widoku, ukrywanie obejrzanych, prędkość wideo i wyrównanie slajdów w przeglądarce wieloplikowej,
+- zakładki, filtry widoku, tryb ochrony NSFW i rozmywanie mediów, ukrywanie obejrzanych, prędkość wideo i wyrównanie slajdów w przeglądarce wieloplikowej,
 - zrównoważone losowanie/filtrowanie/mieszanie w `Losowe`, ochronę przed powtórkami po odświeżeniu oraz odzyskiwanie pozycji po linku, wygaśnięciu sprawdzenia przeglądarki lub restarcie.
 
 Przekazywanie linków z innych aplikacji na Androidzie nie jest objęte testem.

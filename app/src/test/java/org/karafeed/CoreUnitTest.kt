@@ -83,6 +83,71 @@ class CoreUnitTest {
     }
 
     @Test
+    fun updateChecker_requiredUpdateLifecycleAndCleanup() {
+        val prefs = InMemoryPrefs()
+        val hash = "b".repeat(64)
+        val v218 = AvailableUpdate(
+            version = "2.18",
+            releaseUrl = "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.18",
+            apkUrl = "https://github.com/lurkilurki/karachan-feed/releases/download/v2.18/karachan-feed-2.18.apk",
+            apkSha256 = hash,
+        )
+        prefs.edit()
+            .putString("update_skipped_version", "2.18")
+            .putLong("update_last_check_ms", 123456L)
+            .apply()
+        UpdateChecker.saveRequiredUpdate(prefs, v218)
+        // Legacy skipped-version flag and 6h cooldown are cleared and cannot suppress a required update.
+        assertNull(prefs.getString("update_skipped_version", null))
+        assertEquals(0L, prefs.getLong("update_last_check_ms", 0L))
+        assertEquals(v218, UpdateChecker.getRequiredUpdate(prefs, "2.17"))
+        // Redirect fallback without digest preserves the already-known SHA-256 for the same version.
+        UpdateChecker.saveRequiredUpdate(prefs, v218.copy(apkSha256 = null))
+        assertEquals(hash, UpdateChecker.getRequiredUpdate(prefs, "2.17")?.apkSha256)
+        // After updating to 2.18, the persisted requirement is cleared automatically.
+        assertNull(UpdateChecker.getRequiredUpdate(prefs, "2.18"))
+        assertNull(prefs.getString("update_required_version", null))
+        // Tampered URL in prefs is rejected and cleared.
+        prefs.edit()
+            .putString("update_required_version", "2.19")
+            .putString("update_required_release_url", "https://evil.example/update")
+            .apply()
+        assertNull(UpdateChecker.getRequiredUpdate(prefs, "2.18"))
+        assertNull(prefs.getString("update_required_version", null))
+    }
+
+    private class InMemoryPrefs : android.content.SharedPreferences {
+        private val data = mutableMapOf<String, Any?>()
+        override fun getAll(): MutableMap<String, *> = data.toMutableMap()
+        override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+        override fun getInt(key: String?, defValue: Int): Int = data[key] as? Int ?: defValue
+        override fun getLong(key: String?, defValue: Long): Long = data[key] as? Long ?: defValue
+        override fun getFloat(key: String?, defValue: Float): Float = data[key] as? Float ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = data[key] as? Boolean ?: defValue
+        override fun contains(key: String?): Boolean = data.containsKey(key)
+        override fun edit(): android.content.SharedPreferences.Editor = object : android.content.SharedPreferences.Editor {
+            private val pending = mutableMapOf<String, Any?>()
+            private var clear = false
+            override fun putString(key: String?, value: String?) = apply { if (key != null) pending[key] = value }
+            override fun putStringSet(key: String?, values: MutableSet<String>?) = this
+            override fun putInt(key: String?, value: Int) = apply { if (key != null) pending[key] = value }
+            override fun putLong(key: String?, value: Long) = apply { if (key != null) pending[key] = value }
+            override fun putFloat(key: String?, value: Float) = apply { if (key != null) pending[key] = value }
+            override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) pending[key] = value }
+            override fun remove(key: String?) = apply { if (key != null) pending[key] = null }
+            override fun clear() = apply { clear = true }
+            override fun commit(): Boolean { apply(); return true }
+            override fun apply() {
+                if (clear) data.clear()
+                for ((k, v) in pending) if (v == null) data.remove(k) else data[k] = v
+            }
+        }
+        override fun registerOnSharedPreferenceChangeListener(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+    }
+
+    @Test
     fun mediaSaver_foldersHaveTrailingSlash() {
         assertTrue(MediaSaver.IMAGE_FOLDER.endsWith("/"))
         assertTrue(MediaSaver.VIDEO_FOLDER.endsWith("/"))

@@ -152,6 +152,10 @@ try {
   // As in the app, the script runs before the page's own, with the bridges in place. On older WebViews it may be injected more than once.
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!localStorage.freshStart) sessionStorage.karaBoard ??= 's';
     localStorage.karaMuted = '1';
+    if (!localStorage.testAskOnboarding) {
+      localStorage.karaGayBar ??= '1';
+      localStorage.karaNsfwAsked ??= '1';
+    }
     delete Promise.any; delete Array.prototype.at; // older WebViews lack them
     window.saved = { data: '' };
     window.gallery = []; window.begun = [];
@@ -942,6 +946,206 @@ try {
   down500 = false;
   await js(`(() => { window.oldPage = true; click('Spróbuj ponownie'); })()`);
   await until(`!window.oldPage && root.textContent.includes('Akceptuję regulamin')`);
+
+  // --- Regression checks for v2.17 (NSFW modes & blur media) ---
+  await js(`click('Akceptuję regulamin')`);
+  await until(`all('article').length > 0`);
+
+  // Setup mock boards/threads covering NSFW boards, overboard mix, tagged posts/replies, false positives, and spoiler images.
+  const prevHandler217 = server.listeners('request')[0];
+  const postOn = (b, thread, id, inner) => `<div class="post" id="p${id}"><span data-raw="${id}" class="dateTime">26/12/2026</span>
+    <a href="/${b}/res/${thread}.html#p${id}">No.</a>${inner}</div>`;
+  const fileOn = (b, name) => `<div class="file"><span class="fileText"><a href="/${b}/src/${name}">${name}</a></span><a class="fileThumb" href="/${b}/src/${name}"><img src="/${b}/src/thumb/${name}.png"></a></div>`;
+  const nsfwPages = {
+    '/*/': `<div class="thread">${postOn('tech', 901, 901, fileOn('tech', 'a.png') + text('normalny post z tech'))}${
+      postOn('s', 902, 902, fileOn('s', 'b.png') + text('z dzialu s'))}${
+      postOn('g', 903, 903, fileOn('g', 'c.png') + text('z dzialu g'))}${
+      postOn('tech', 904, 904, fileOn('tech', 'd.png') + text('NSFW obrazek z tech'))}${
+      postOn('tech', 908, 908, fileOn('tech', 'n.png') + text('nagie zdjęcia z internetu'))}${
+      postOn('tech', 905, 905, fileOn('tech', 'e.png') + text('mem ze slowem chuj i kutas bez tagu'))}${
+      postOn('b', 906, 906, fileOn('b', 'f.png') + text('z dzialu b'))}${
+      postOn('tech', 907, 907, '<div class="file"><span class="fileText"><a href="/tech/src/sp.png">sp.png</a></span><a class="fileThumb" href="/tech/src/sp.png"><img class="spoiler" src="/tech/src/thumb/sp.png"></a></div>' + text('spoiler post'))}</div>`,
+    '/tech/': `<div class="thread">${postOn('tech', 910, 910, fileOn('tech', 'ok.png') + text('czysty watek'))}${
+      postOn('tech', 911, 911, '<span class="subject">Watek 18+</span>' + fileOn('tech', 'ok2.png') + text('opis'))}${
+      postOn('tech', 912, 912, '<div class="file"><span class="fileText"><a href="/tech/src/pic.png">hentai_cover.png</a></span><a class="fileThumb" href="/tech/src/pic.png"><img src="/tech/src/thumb/pic.png"></a></div>' + text('sprawdzcie'))}</div>`,
+    '/tech/res/910.html': `<div class="thread">${postOn('tech', 910, 910, fileOn('tech', 'ok.png') + text('czysty op'))}${
+      postOn('tech', 910, 920, fileOn('tech', 'bad.png') + text('NSFW odpowiedz'))}${
+      postOn('tech', 910, 921, text('cytuje &gt;&gt;920 oraz &gt;&gt;910 normalna odpowiedz <a href="/g/res/777.html#p777">&gt;&gt;777</a>'))}</div>`,
+    '/tech/res/911.html': `<div class="thread">${postOn('tech', 911, 911, '<span class="subject">Watek 18+</span>' + fileOn('tech', 'ok2.png') + text('opis'))}${
+      postOn('tech', 911, 922, text('odpowiedz w watku 18+'))}</div>`,
+  };
+  server.removeAllListeners('request');
+  server.on('request', (req, res) => {
+    const reqPath = decodeURIComponent(req.url.split('?')[0]);
+    if (reqPath.startsWith('/tech/src/') || reqPath.startsWith('/b/src/') || reqPath.startsWith('/g/src/')) {
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
+      return res.end(tinyPng);
+    }
+    if (nsfwPages[reqPath]) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(wrap(nsfwPages[reqPath]));
+    }
+    return prevHandler217(req, res);
+  });
+
+  // 1. Enable NSFW: Ukryj via Widok.
+  await js(`click('Widok')`);
+  await until(`all('.layer').length === 1 && root.textContent.includes('Ochrona NSFW')`);
+  await js(`click('NSFW: Ukryj')`);
+  await until(`all('.layer').length === 0 && localStorage.karaNsfw === 'hide'`);
+  assert.ok(!(await js(`all('nav button').some(b => b.textContent.trim() === '/s/')`)), '/s/ tab hidden in NSFW hide mode');
+
+  // 2. Działy hides /s/, /g/ and Pornografia heading.
+  await js(`click('Działy')`);
+  await until(`all('.layer .board').length > 0`);
+  assert.equal(await js(`all('.layer .board').length`), 34, 'two porn boards hidden');
+  assert.ok(!(await js(`root.querySelector('.layer').textContent.includes('Pornografia')`)), 'Pornografia group hidden');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+
+  // 3. Overboard /*/ filters /s/, /g/, and NSFW-tagged posts while keeping casual profanity.
+  await js(`click('/*/')`);
+  await until(`all('article').length > 0 && root.textContent.includes('normalny post z tech')`);
+  const overText = await js(`all('article .text').map(t => t.textContent).join(' | ')`);
+  assert.ok(overText.includes('normalny post z tech'), 'SFW post kept');
+  assert.ok(overText.includes('chuj i kutas'), 'casual profanity without NSFW marker not falsely hidden');
+  assert.ok(overText.includes('z dzialu b'), '/b/ still allowed in hide mode');
+  assert.ok(!overText.includes('z dzialu s'), '/s/ post hidden on overboard');
+  assert.ok(!overText.includes('z dzialu g'), '/g/ post hidden on overboard');
+  assert.ok(!overText.includes('NSFW obrazek'), 'NSFW-tagged post hidden on overboard');
+  assert.ok(!overText.includes('nagie zdjęcia'), 'Polish NSFW phrase caught');
+
+  // 4. Board /tech/ hides subject 18+ and filename hentai_cover.png; thread filters replies and blocks NSFW OP.
+  await js(`click('Działy')`);
+  await until(`all('.layer .board').length === 34`);
+  await js(`all('.layer .board').find(b => b.textContent.startsWith('/tech/')).click()`);
+  await until(`all('article').length === 1 && root.textContent.includes('czysty watek')`);
+  assert.ok(!(await js(`root.textContent.includes('opis') || root.textContent.includes('sprawdzcie')`)), 'subject/filename NSFW posts hidden');
+  await js(`all('article')[0].querySelector('.open').click()`);
+  await until(`root.querySelector('.sheet header')?.textContent.includes('ukryto NSFW: 1')`);
+  assert.ok(!(await js(`root.querySelector('.posts').textContent.includes('NSFW odpowiedz')`)), 'NSFW reply hidden inside thread');
+  await js(`all('.ref').find(b => b.textContent === '>>920').click()`);
+  await until(`root.textContent.includes('został ukryty przez filtr NSFW')`);
+  // Immediately tapping a visible quote while the notice pill is still shown must scroll, not close the thread.
+  await js(`all('.ref').find(b => b.textContent === '>>910').click()`);
+  await until(`all('.layer').length === 1 && root.querySelector('.row.target')?.textContent.includes('czysty op')`);
+  // Cross-board quote to /g/ from a /tech/ thread must identify /g/ as the target board.
+  await js(`all('.ref').find(b => b.textContent === '>>777').click()`);
+  await until(`all('.layer').length === 2 && root.querySelectorAll('.layer')[1].textContent.includes('działu /g/')`);
+  await js(`history.go(-2)`);
+  await until(`all('.layer').length === 0`);
+
+  // 5. Bookmarks from blocked boards are hidden in Zakładki.
+  await js(`localStorage.setItem('karaBookmarks', JSON.stringify([
+    { thread: '${origin}/s/res/1.html', id: '1', board: 's', title: 'ukryty s' },
+    { thread: '${origin}/tech/res/911.html', id: '911', board: 'tech', title: 'watek safe nazwa' }
+  ]))`);
+  await js(`click('Zakładki')`);
+  await until(`root.textContent.includes('Ukryto zakładek NSFW: 1')`);
+  assert.ok(!(await js(`root.querySelector('.layer').textContent.includes('ukryty s')`)), 'bookmark from /s/ hidden');
+  // Opening a thread whose OP is NSFW (subject 18+) blocks the entire thread.
+  await js(`all('.layer .board')[0].click()`);
+  await until(`root.querySelector('.posts')?.textContent.includes('został ukryty przez filtr NSFW')`);
+  assert.ok(!(await js(`root.querySelector('.posts').textContent.includes('odpowiedz w watku 18+')`)), 'NSFW OP thread replies not shown');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+
+  // 6. Startup on /s/ with karaNsfw='hide' redirects smoothly to Losowe without rendering /s/ posts.
+  await js(`click('Losowe')`);
+  await until(`root.querySelector('nav [aria-current="page"]')?.textContent === 'Losowe' && all('article').length > 0`);
+  await js(`(() => { localStorage.removeItem('karaFeedPlace3'); sessionStorage.clear(); window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length > 0`);
+  assert.equal(await js(`root.querySelector('nav [aria-current="page"]')?.textContent`), 'Losowe', 'starts in Losowe instead of /s/');
+  assert.ok(!(await js(`all('article .meta').some(m => m.textContent.includes('/s/') || m.textContent.includes('/g/'))`)), 'Losowe never yields /s/ or /g/');
+
+  // 7. Strict (Maksymalny) mode hides /b/, /noc/, and spoiler images too.
+  await js(`click('Widok')`);
+  await until(`all('.layer').length === 1`);
+  await js(`click('NSFW: Maksymalny')`);
+  await until(`all('.layer').length === 0 && localStorage.karaNsfw === 'strict'`);
+  await js(`click('Działy')`);
+  await until(`all('.layer .board').length > 0`);
+  assert.equal(await js(`all('.layer .board').length`), 32, 'strict mode hides /s/, /g/, /b/, /noc/');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  await js(`click('/*/')`);
+  await until(`all('article').length > 0 && root.textContent.includes('normalny post z tech')`);
+  const strictOver = await js(`all('article .text').map(t => t.textContent).join(' | ')`);
+  assert.ok(!strictOver.includes('z dzialu b'), '/b/ hidden in strict mode');
+  assert.ok(!strictOver.includes('spoiler post'), 'spoiler image post hidden in strict mode');
+
+  // Disabled /g/ button in Widok explains why it cannot be toggled while NSFW mode hides it.
+  await js(`click('Widok')`);
+  await until(`all('.layer').length === 1`);
+  await js(`click('ukryty przez tryb NSFW')`);
+  await until(`root.textContent.includes('ustaw „NSFW: Pokazuj”')`);
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  // 8. Blur media hides images/videos and clears .unblur when re-enabled.
+  await js(`click('Widok')`);
+  await until(`all('.layer').length === 1`);
+  await js(`click('Rozmywaj multimedia')`);
+  await until(`localStorage.karaBlurMedia === '1'`);
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  assert.equal(await js(`root.host.classList.contains('blur-media')`), true, 'blur-media class active');
+  await js(`all('.slide img')[0].click()`);
+  assert.equal(await js(`all('.slide')[0].classList.contains('unblur')`), true, 'tap reveals blurred media');
+  await js(`click('Widok')`);
+  await until(`all('.layer').length === 1`);
+  await js(`click('Rozmywaj multimedia')`);
+  await until(`localStorage.karaBlurMedia === '0'`);
+  await js(`click('Rozmywaj multimedia')`);
+  await until(`localStorage.karaBlurMedia === '1'`);
+  assert.equal(await js(`all('.slide.unblur').length`), 0, 're-enabling blur clears previous .unblur');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+
+  // Restore defaults cleanly.
+  await js(`click('Widok')`);
+  await until(`all('.layer').length === 1`);
+  await js(`click('Rozmywaj multimedia')`);
+  await js(`click('NSFW: Pokazuj')`);
+  await until(`all('.layer').length === 0 && localStorage.karaNsfw === 'show' && localStorage.karaBlurMedia === '0'`);
+
+  // 9. One-time onboarding after update: first /g/ (Gay Bar), then NSFW preference (allowing /s/ without /g/).
+  await js(`(() => { localStorage.testAskOnboarding = '1'; localStorage.removeItem('karaGayBar'); localStorage.removeItem('karaNsfw'); localStorage.removeItem('karaNsfwAsked'); localStorage.removeItem('karaFeedPlace3'); sessionStorage.clear(); window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && root.querySelector('.sheet header')?.textContent.includes('Gay Bar')`);
+  assert.ok(!(await js(`root.querySelector('.sheet header').textContent.includes('NSFW')`)), '/g/ question comes before NSFW question');
+  await shot('20-prompt-gay.png');
+  await js(`click('Nie, ukryj')`);
+  await until(`root.querySelector('.sheet header')?.textContent.includes('Ustawienia NSFW') && localStorage.karaGayBar === '0'`);
+  assert.ok(await js(`root.querySelector('.sheet').textContent.includes('pozostanie ukryty')`), 'notes /g/ remains hidden');
+  await shot('21-prompt-nsfw.png');
+  await js(`click('NSFW: Pokazuj')`);
+  await until(`all('.layer').length === 0 && localStorage.karaNsfw === 'show' && localStorage.karaNsfwAsked === '1' && localStorage.karaGayBar === '0'`);
+  await js(`click('Działy')`);
+  await until(`all('.layer .board').length > 0`);
+  assert.equal(await js(`all('.layer .board').length`), 35, '/s/ stays visible while /g/ is hidden');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  await js(`click('/*/')`);
+  await until(`all('article').length > 0 && root.textContent.includes('normalny post z tech')`);
+  assert.ok(await js(`root.textContent.includes('z dzialu s')`), '/s/ post allowed with NSFW: Pokazuj');
+  assert.ok(!(await js(`root.textContent.includes('z dzialu g')`)), '/g/ post hidden while karaGayBar=0');
+  await js(`click('Widok')`);
+  await until(`all('.layer').length === 1`);
+  await js(`click('Dział /g/ (Gay Bar): ukryty')`);
+  await until(`all('.layer').length === 0 && localStorage.karaGayBar === '1'`);
+  await js(`click('/*/')`);
+  await until(`all('article').length > 0 && root.textContent.includes('z dzialu g')`);
+  // 10. Onboarding on a deep link to /tech/ refreshes immediately after choosing NSFW: Ukryj.
+  await js(`(() => { localStorage.removeItem('karaNsfw'); localStorage.removeItem('karaNsfwAsked'); localStorage.removeItem('karaFeedPlace3'); sessionStorage.clear(); window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/tech/` });
+  await until(`!window.oldPage && root.querySelector('.sheet header')?.textContent.includes('Ustawienia NSFW')`);
+  await js(`click('NSFW: Ukryj')`);
+  await until(`all('.layer').length === 0 && all('article').length === 1 && root.textContent.includes('czysty watek')`);
+  assert.ok(!(await js(`root.textContent.includes('opis') || root.textContent.includes('sprawdzcie')`)), '/tech/ refreshes immediately after onboarding NSFW: Ukryj');
+  await js(`localStorage.removeItem('testAskOnboarding')`);
+  server.removeAllListeners('request');
+  server.on('request', prevHandler217);
 
   console.log('feed test passed');
 } finally {
