@@ -228,6 +228,9 @@
         el('circle', { cx: 12, cy: 12, r: 3.1 }),
         el('path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z' }),
       ],
+      close: [
+        el('path', { d: 'M18 6 6 18M6 6l12 12' }),
+      ],
     };
     const nodes = shapes[name] || [];
     if (name === 'bookmark') svg.dataset.fillMark = '1';
@@ -376,19 +379,26 @@
     .big .caption { padding: 12px; border: 1px var(--line-style, solid) var(--card-line); border-radius: 4px; background: var(--card); }
     button { min-width: 48px; min-height: 48px; padding: 0 12px; border: 0; background: none; color: inherit; font: 600 16px sans-serif; }
     .feed, .layer { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: var(--art) var(--bg); }
-    .feed { overflow-y: scroll; overflow-anchor: none; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; }
+    .layer { z-index: 10; }
+    .feed { overflow-y: scroll; overflow-anchor: none; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; z-index: 0; }
     .feed::-webkit-scrollbar, .media::-webkit-scrollbar, nav::-webkit-scrollbar { display: none; }
-    .card { position: relative; height: 100%; overflow: hidden; scroll-snap-align: start; scroll-snap-stop: always; touch-action: pan-x pan-y; }
+    .card { position: relative; isolation: isolate; height: 100%; overflow: hidden; scroll-snap-align: start; scroll-snap-stop: always; touch-action: pan-x pan-y; }
     .media { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; overflow: hidden; overflow: clip; }
     .media.many { overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; }
-    .slide { position: relative; flex: 0 0 100%; width: 100%; height: 100%; scroll-snap-align: start; }
-    .slide > img, .slide > video { display: block; width: 100%; height: 100%; object-fit: contain; background: center / contain no-repeat; }
+    .slide { position: relative; flex: 0 0 100%; width: 100%; height: 100%; scroll-snap-align: start; overflow: hidden; }
+    .slide-bg { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; object-fit: cover;
+                transform: scale(1.22); filter: blur(28px) brightness(0.36); opacity: 0; transition: opacity 260ms ease; pointer-events: none; }
+    .slide-bg.ready { opacity: 0.9; }
+    .slide > img:not(.slide-bg), .slide > video { position: relative; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; background: center / contain no-repeat; }
     .problem { position: absolute; top: 40%; right: 24px; left: 24px; text-align: center; background: var(--solid); padding: 12px; border-radius: 12px; }
-    .info { position: absolute; left: 0; right: 0; bottom: 0; padding: 52px 86px 18px 16px; pointer-events: none;
-            background: linear-gradient(transparent, rgba(0, 6, 12, 0.86) 44px, rgba(0, 6, 12, 0.96)); text-shadow: 0 1px 3px #000; }
+    .info { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding: 64px 86px 18px 16px; pointer-events: none;
+            background: linear-gradient(to top, rgba(0, 8, 14, 0.92), rgba(0, 8, 14, 0.56) 55%, transparent); text-shadow: 0 1px 3px #000; }
     .info > * { pointer-events: auto; }
-    .info.is-open { background: linear-gradient(transparent, rgba(0, 6, 12, 0.92) 36px, rgba(0, 6, 12, 0.98)); }
-    .meta { color: #b7ccd8; font-size: 13px; font-weight: 500; margin-bottom: 4px; }
+    .info.is-open { background: linear-gradient(to top, rgba(0, 8, 14, 0.97), rgba(0, 8, 14, 0.84) 68%, transparent); }
+    .meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: #b7ccd8; font-size: 13px; font-weight: 500; margin-bottom: 5px; }
+    .board-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+                  background: rgba(0, 94, 126, 0.52); border: 1px solid rgba(0, 200, 255, 0.34); color: #e8f8ff;
+                  font-size: 12px; font-weight: 700; line-height: 1.2; text-shadow: none; }
     .text { overflow-wrap: anywhere; color: #f0f5f8; }
     .info .caption .text { font-size: 15px; line-height: 1.42; }
     .message .text, .text pre, .text code { white-space: pre-wrap; }
@@ -418,11 +428,11 @@
     .big .caption:not(.open) { display: flex; flex-direction: column; max-height: 100%; }
     .big .caption:not(.open) .text { min-height: 0; }
     .big > * { margin: auto 0; width: 100%; }
-    .rail { position: absolute; right: 8px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; }
-    .rail button { width: 68px; min-height: 62px; padding: 8px 4px; border-radius: 16px; display: flex; flex-direction: column;
-                   align-items: center; justify-content: center; gap: 4px; background: rgba(0, 18, 28, 0.88);
-                   border: 1px solid rgba(0, 118, 154, 0.55); color: #eef6fa; font-size: 12px; font-weight: 600;
-                   backdrop-filter: blur(6px); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45); }
+    .rail { position: absolute; right: 8px; bottom: 20px; z-index: 2; display: flex; flex-direction: column; gap: 10px; }
+    .rail button { width: 66px; min-height: 60px; padding: 8px 4px; border-radius: 16px; display: flex; flex-direction: column;
+                   align-items: center; justify-content: center; gap: 4px; background: rgba(0, 18, 28, 0.72);
+                   border: 1px solid rgba(255, 255, 255, 0.14); color: #f2f8fb; font-size: 12px; font-weight: 600;
+                   backdrop-filter: blur(10px); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
     .rail button svg { display: block; flex-shrink: 0; }
     .heart-burst { position: absolute; left: 50%; top: 50%; z-index: 3; pointer-events: none;
                    color: #ff4d6d; filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.35));
@@ -452,16 +462,30 @@
     }
     .green { color: var(--green); }
     .ref { min-width: 0; min-height: 32px; padding: 8px 2px; color: var(--ref); font: inherit; text-align: left; overflow-wrap: anywhere; display: inline-block; }
-    nav { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: safe center; align-items: center;
+    nav { position: absolute; top: 0; left: 0; right: 0; z-index: 5; display: flex; justify-content: safe center; align-items: center;
           overflow-x: auto; scrollbar-width: none; color: #d6e6ee; padding: 0 4px;
           background: rgba(0, 12, 20, 0.90); backdrop-filter: blur(8px); border-bottom: 1px solid rgba(0, 94, 126, 0.45); }
     nav button { flex-shrink: 0; min-width: 40px; min-height: 48px; display: inline-flex; align-items: center; justify-content: center;
                  font-size: clamp(13px, 3.6vw, 15px); font-weight: 600; padding: 0 clamp(6px, 2vw, 10px); white-space: nowrap; }
     nav button svg { display: block; }
     [aria-current] { color: #fff; text-decoration: underline 3px #00c8ff; text-underline-offset: 8px; }
-    .shade { background: #0008; }
-    .sheet { position: absolute; top: 12%; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; border-radius: 18px 18px 0 0; background: var(--panel); color: var(--reply); }
-    .sheet header { display: flex; justify-content: space-between; align-items: center; padding: 4px 4px 4px 16px; border-bottom: 1px var(--line-style, solid) var(--line); }
+    .shade { background: rgba(0, 0, 0, 0.58); animation: shadeFade 180ms ease; }
+    .sheet { position: absolute; top: 12%; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column;
+             border-radius: 20px 20px 0 0; background: var(--panel); color: var(--reply);
+             border-top: 1px solid rgba(0, 120, 158, 0.32); animation: sheetUp 240ms cubic-bezier(.2, .8, .2, 1); }
+    .sheet::before { content: ''; width: 36px; height: 4px; border-radius: 999px; background: rgba(214, 230, 238, 0.28);
+                     margin: 8px auto 0; flex-shrink: 0; }
+    .sheet header { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 50px;
+                    padding: 2px 6px 4px 16px; border-bottom: 1px solid rgba(0, 94, 126, 0.42); }
+    .close-btn { min-width: 44px; min-height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+                 color: #cfe0e9; border-radius: 999px; }
+    .sort-chip { min-width: 0; min-height: 34px; padding: 0 11px; border-radius: 999px; margin-left: auto;
+                 white-space: nowrap; flex-shrink: 0;
+                 background: rgba(0, 26, 38, 0.90); border: 1px solid rgba(0, 120, 158, 0.55); color: #cde6f2;
+                 font-size: 12px; font-weight: 600; }
+    .sheet header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    @keyframes sheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+    @keyframes shadeFade { from { opacity: 0; } to { opacity: 1; } }
     .posts { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
     .row { padding: 12px 16px; border-bottom: 1px var(--line-style, solid) var(--line); content-visibility: auto; contain-intrinsic-size: auto 150px; }
     .row.target { background: var(--mark); }
@@ -492,7 +516,7 @@
              padding: 4px 8px; border-radius: 12px; background: var(--chip); }
     .scrub input { flex: 1; min-width: 0; min-height: 32px; accent-color: var(--ref); }
     .scrub span, .scrub button { min-width: 0; min-height: 32px; padding: 0; color: var(--fg); font-size: 12px; }
-    .pill { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 8px 14px; pointer-events: none;
+    .pill { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 12; padding: 8px 14px; pointer-events: none;
             border-radius: 999px; background: var(--accent); color: var(--on-accent); text-align: center; max-width: 90%; }
     .pill[hidden] { display: none; }
     .note { padding: 8px 16px 14px; color: var(--dim); font-size: 13px; line-height: 1.35; }
@@ -552,7 +576,7 @@
     clearTimeout(noticeTimer);
     noticeEl?.remove();
     const el = noticeEl = make('div', { className: 'pill' }, text);
-    el.style.zIndex = '6';
+    el.style.zIndex = '20';
     root.append(el);
     noticeTimer = setTimeout(() => {
       if (noticeEl === el) { el.remove(); noticeEl = null; }
@@ -836,7 +860,15 @@
       : make('img', { alt: 'Obraz z posta' });
     el.dataset.src = url;
     if (thumb) el.dataset.thumb = thumb;
-    const box = make('div', { className: 'slide' }, el);
+    const box = make('div', { className: 'slide' });
+    if (thumb) {
+      const bg = make('img', { className: 'slide-bg', alt: '' });
+      bg.setAttribute('aria-hidden', 'true');
+      bg.dataset.bgSrc = thumb;
+      bg.onload = () => bg.classList.add('ready');
+      box.append(bg);
+    }
+    box.append(el);
     if (isVideo) {
       if ('disablePictureInPicture' in el) el.disablePictureInPicture = true;
       el.onclick = () => {
@@ -974,8 +1006,11 @@
     if (text && !media) el.append(make('div', { className: 'big' }, caption(text)));
     if (post.files.size > 1) el.querySelector('.media').classList.add('many');
     const count = post.files.size > 1 ? ` · pliki: ${post.files.size}, przesuń w bok` : '';
+    const metaNodes = [];
+    if (post.board) metaNodes.push(make('span', { className: 'board-pill' }, `/${post.board}/`));
+    metaNodes.push(`${post.time}${count}`);
     el.append(make('div', { className: 'info' },
-      make('div', { className: 'meta' }, `${post.board ? `/${post.board}/ · ` : ''}${post.time}${count}`),
+      make('div', { className: 'meta' }, ...metaNodes),
       ...(text && media ? [caption(text)] : [])));
     const rail = make('div', { className: 'rail' });
     if (media) {
@@ -1077,6 +1112,8 @@
     const zoomResets = [];
     const loadMedia = target => {
       const { src, thumb } = target.dataset;
+      const bg = target.parentElement?.querySelector('.slide-bg');
+      if (bg && bg.dataset.bgSrc && !bg.getAttribute('src')) bg.src = bg.dataset.bgSrc;
       if (thumb && target.tagName === 'VIDEO') target.poster = thumb;
       else if (thumb && !target.getAttribute('src')) target.style.backgroundImage = `url(${JSON.stringify(thumb)})`;
       if (!target.getAttribute('src') && src) {
@@ -1087,6 +1124,11 @@
     const unloadMedia = target => {
       target._clearProblem?.();
       target.style.backgroundImage = '';
+      const bg = target.parentElement?.querySelector('.slide-bg');
+      if (bg && bg.getAttribute('src')) {
+        bg.classList.remove('ready');
+        bg.removeAttribute('src');
+      }
       if (target.getAttribute('src')) {
         target.removeAttribute('src');
         if (target.tagName === 'VIDEO') target.load();
@@ -1230,7 +1272,7 @@
       const items = posts.map(p => card(p, zoomResets));
       for (const item of items) {
         el.append(item);
-        item.querySelectorAll('.slide > img, .slide > video').forEach(m => near.observe(m));
+        item.querySelectorAll('.slide > img:not(.slide-bg), .slide > video').forEach(m => near.observe(m));
         item.querySelectorAll('.slide > video').forEach(v => visible.observe(v));
       }
       // Measure everything first, then change it, so the browser lays the page out once.
@@ -1338,7 +1380,8 @@
     const threadBoard = boardOfThread(targetUrl.href) || post.board;
     const list = make('div', { className: 'posts' }, make('div', { className: 'row' }, 'Wczytywanie wątku…'));
     const title = make('strong', {}, 'Wątek');
-    const sort = button('', () => { newestFirst = !newestFirst; render(); });
+    const closeBtn = onclick => make('button', { className: 'close-btn', ariaLabel: 'Zamknij', onclick }, svgIcon('close', 20));
+    const sort = button('', () => { newestFirst = !newestFirst; render(); }, 'sort-chip');
     let posts = [];
     let hiddenCount = 0;
     const hiddenIds = new Set();
@@ -1347,7 +1390,7 @@
     const rows = new Map();
     const byPostId = new Map();
     function render() {
-      sort.textContent = newestFirst ? 'Od najnowszych ⇅' : 'Od najstarszych ⇅';
+      sort.textContent = newestFirst ? 'Najnowsze ⇅' : 'Najstarsze ⇅';
       const ordered = [...rows.values()];
       if (newestFirst) ordered.reverse();
       if (ordered.length) replace(list, ...ordered);
@@ -1356,7 +1399,7 @@
     }
     render();
     const layer = make('div', { className: 'layer shade' },
-      make('section', { className: 'sheet' }, make('header', {}, title, sort, button('Zamknij', () => goBack())), list));
+      make('section', { className: 'sheet' }, make('header', {}, title, sort, closeBtn(() => goBack())), list));
     layer.onclick = event => { if (event.target === layer) goBack(); };
     layer.abort = new _AbortController();
     layer.thread = { thread: targetUrl.href, id: quotedId || '' };
@@ -1816,7 +1859,7 @@
 
   function openSheet(title, list) {
     const layer = make('div', { className: 'layer shade' }, make('section', { className: 'sheet' },
-      make('header', {}, make('strong', {}, title), button('Zamknij', () => goBack())), list));
+      make('header', {}, make('strong', {}, title), make('button', { className: 'close-btn', ariaLabel: 'Zamknij', onclick: () => goBack() }, svgIcon('close', 20))), list));
     layer.onclick = event => { if (event.target === layer) goBack(); };
     openLayer(layer);
   }
@@ -2082,7 +2125,7 @@
       if (!root.querySelector('.layer') && current) showBoard(isBlockedBoard(board) ? RANDOM : board);
     };
     const layer = make('div', { className: 'layer shade' }, make('section', { className: 'sheet' },
-      make('header', {}, make('strong', {}, 'Widok'), button('Zamknij', () => goBack(flush))), body));
+      make('header', {}, make('strong', {}, 'Widok'), make('button', { className: 'close-btn', ariaLabel: 'Zamknij', onclick: () => goBack(flush) }, svgIcon('close', 20))), body));
     layer.onclick = event => { if (event.target === layer) goBack(flush); };
     layer.skipSave = () => dirty;
     layer.cleanup = () => {

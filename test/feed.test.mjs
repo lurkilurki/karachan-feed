@@ -177,10 +177,10 @@ try {
 
   await until(`all('article').length === 4 && root.textContent.includes('ostatnia strona')`);
   assert.ok(!(await js(`root.textContent.includes('spoza feedu')`)), 'replies are not in the feed');
-  await until(`all('article img')[0].naturalWidth > 0`);
+  await until(`all('article img:not(.slide-bg)')[0].naturalWidth > 0`);
   assert.deepEqual(refused, [], 'files are allowed after accepting');
   assert.ok(await js(`all('article')[0].textContent.includes('podpis')`), 'the newest post comes first');
-  assert.equal(await js(`all('article img').length`), 2, 'post text must never become HTML');
+  assert.equal(await js(`all('article img:not(.slide-bg)').length`), 2, 'post text must never become HTML');
   assert.deepEqual(await js(`all('.green').map(g => g.textContent)`), ['>implying']);
   assert.ok(await js(`all('article').every(a => a.offsetHeight === innerHeight)`), 'each post fills the screen');
   await shot('2-feed.png');
@@ -255,9 +255,9 @@ try {
   if (await js(`${long}.clientHeight > 90`)) await js(`click('Zwiń')`);
 
   // Pictures far from the screen are released and come back.
-  assert.equal(await js(`all('article')[0].querySelector('.slide img').getAttribute('src')`), null);
+  assert.equal(await js(`all('article')[0].querySelector('.slide img:not(.slide-bg)').getAttribute('src')`), null);
   await js(`all('article')[0].scrollIntoView()`);
-  await until(`all('article')[0].querySelector('.slide img').naturalWidth > 0`);
+  await until(`all('article')[0].querySelector('.slide img:not(.slide-bg)').naturalWidth > 0`);
 
   // Moving the feed in the middle of a swipe must not leave it between two posts.
   await swipe(700, -300);
@@ -379,6 +379,7 @@ try {
   await js(`all('article')[1].querySelector('.open').click()`);
   const order = `all('.row .meta').map(m => m.textContent.split(' · ')[1]).join()`;
   await until(`${order} === '1,2,4'`);
+  await new Promise(done => setTimeout(done, 350));
   // Sharing from inside a thread needs a real tap, and hands over the post's address.
   await js(`(() => { hostCalls.length = 0; root.querySelector('.row .tools button').click(); })()`);
   assert.equal(await js(`hostCalls.length`), 0, 'a script cannot share');
@@ -389,9 +390,9 @@ try {
   assert.match(await js(`hostCalls.find(c => c[0] === 'share')[1]`), /\/s\/res\/\d+\.html#p\d+/);
   assert.equal(await js(`root.querySelector('.posts').scrollTop`), 0, 'a thread opens at its first post');
   assert.ok(await js(`root.querySelector('.target .meta').textContent.endsWith('2')`), 'the post it was opened from is marked');
-  await js(`click('Od najstarszych')`);
+  await js(`click('Najstarsze')`);
   await until(`${order} === '4,2,1'`);
-  await js(`click('Od najnowszych')`);
+  await js(`click('Najnowsze')`);
   await until(`${order} === '1,2,4'`);
   await shot('4-thread.png');
   await js(`all('.row .ref')[0].click()`);
@@ -434,7 +435,7 @@ try {
   await until(`root.querySelector('.problem')?.textContent.includes('HTTP 500')`);
   breakFiles = false;
   await js(`root.querySelector('.problem button').click()`);
-  await until(`all('article img')[0].naturalWidth > 0 && !all('article')[0].querySelector('.problem')`);
+  await until(`all('article img:not(.slide-bg)')[0].naturalWidth > 0 && !all('article')[0].querySelector('.problem')`);
   // The test video never loads, so a retry that really asks the server again must fail again.
   await js(`all('article')[2].scrollIntoView()`);
   await until(`all('article')[2].querySelector('.problem')`);
@@ -513,7 +514,7 @@ try {
   assert.equal(await js(`getComputedStyle(root.querySelector('.feed')).backgroundColor`), 'rgb(0, 0, 0)');
   assert.ok(await js(`getComputedStyle(root.querySelector('.feed')).backgroundImage.includes('${origin}/img/themes/stars_1')`));
   await js(`click('/s/')`);
-  await until(`all('article img')[0]?.naturalWidth > 0`);
+  await until(`all('article img:not(.slide-bg)')[0]?.naturalWidth > 0`);
   await shot('11-stars-feed.png');
   await js(`all('article')[0].querySelector('.open').click()`);
   await until(`all('.row').length === 3`);
@@ -560,7 +561,7 @@ try {
   await until(`localStorage.karaBookmarks === '[]' && !all('article')[1].dataset.fav`);
 
   // Every filter shows only its own kind of post.
-  const kinds = `all('article').map(a => a.querySelector('.slide video') ? 'video' : a.querySelector('.slide img') ? 'image' : 'text').join()`;
+  const kinds = `all('article').map(a => a.querySelector('.slide video') ? 'video' : a.querySelector('.slide img:not(.slide-bg)') ? 'image' : 'text').join()`;
   for (const [label, expected] of [['Obrazki', 'image,image'], ['Wideo', 'video'], ['Tekst', 'text'], ['Wszystko', 'image,text,video,image']]) {
     await js(`click('Widok')`);
     await until(`all('.layer').length === 1`);
@@ -806,9 +807,9 @@ try {
   pages['/s/'] = `<div class="thread">${Array.from({ length: 40 }, (_, i) => pair(700 - i)).join('')}</div>`;
   await js(`(() => { const seen = window.seen = []; new MutationObserver(m => m.forEach(({ target }) => target.style.backgroundImage && seen.push(target.dataset.src)))
     .observe(root, { subtree: true, attributes: true, attributeFilter: ['style'] }); click('Odśwież'); })()`);
-  await until(`all('article').length === 40 && all('article img')[0].naturalWidth > 0`);
+  await until(`all('article').length === 40 && all('article img:not(.slide-bg)')[0].naturalWidth > 0`);
   await pause(500);
-  const loaded = await js(`all('article img').filter(i => i.getAttribute('src')).map(i => i.dataset.src.split('/').pop())`);
+  const loaded = await js(`all('article img:not(.slide-bg)').filter(i => i.getAttribute('src')).map(i => i.dataset.src.split('/').pop())`);
   assert.ok(loaded.length <= 6 && loaded.every(name => parseInt(name) >= 698), `too many files loaded: ${loaded}`);
   assert.ok(await js(`seen.some(src => src.endsWith('700a.png'))`), 'the thumbnail shows while the picture loads');
 
@@ -1047,6 +1048,7 @@ try {
   assert.ok(!(await js(`root.textContent.includes('opis') || root.textContent.includes('sprawdzcie')`)), 'subject/filename NSFW posts hidden');
   await js(`all('article')[0].querySelector('.open').click()`);
   await until(`root.querySelector('.sheet header')?.textContent.includes('ukryto NSFW: 1')`);
+  await shot('25-thread-v221.png');
   assert.ok(!(await js(`root.querySelector('.posts').textContent.includes('NSFW odpowiedz')`)), 'NSFW reply hidden inside thread');
   await js(`all('.ref').find(b => b.textContent === '>>920').click()`);
   await until(`root.textContent.includes('został ukryty przez filtr NSFW')`);
@@ -1116,7 +1118,7 @@ try {
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
   assert.equal(await js(`root.host.classList.contains('blur-media')`), true, 'blur-media class active');
-  await js(`all('.slide img')[0].click()`);
+  await js(`all('.slide img:not(.slide-bg)')[0].click()`);
   assert.equal(await js(`all('.slide')[0].classList.contains('unblur')`), true, 'tap reveals blurred media');
   await js(`click('Widok')`);
   await until(`all('.layer').length === 1`);
