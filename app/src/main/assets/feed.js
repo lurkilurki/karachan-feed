@@ -520,7 +520,9 @@
       const filename = safeDecode(targetUrl.pathname).split('/').pop() || '';
       if (_saver.exists(SAVE_TOKEN, filename)) {
         label('✅', 'Już jest');
-        try { _host.toast(SAVE_TOKEN, 'Ten plik jest już w galerii'); } catch { /* bridge gone */ }
+        if (hostReady) {
+          try { _host.toast(SAVE_TOKEN, 'Ten plik jest już w galerii'); } catch { /* bridge gone */ }
+        }
         return true;
       }
       alive();
@@ -647,10 +649,12 @@
       range.addEventListener('pointerup', releaseScrub);
       range.addEventListener('pointercancel', releaseScrub);
       range.addEventListener('input', () => {
-        if (el.duration) el.currentTime = el.duration * Number(range.value) / 1000;
+        if (Number.isFinite(el.duration) && el.duration > 0) {
+          el.currentTime = el.duration * Number(range.value) / 1000;
+        }
       });
       el.addEventListener('timeupdate', () => {
-        if (range.dataset.drag || !el.duration) return;
+        if (range.dataset.drag || !Number.isFinite(el.duration) || el.duration <= 0) return;
         range.value = String(Math.round(el.currentTime / el.duration * 1000));
         time.textContent = `${clock(el.currentTime)} / ${clock(el.duration)}`;
       });
@@ -1046,7 +1050,8 @@
       setTimeout(() => { if (skipLatePop === token) skipLatePop = null; }, 1500);
       const next = pendingAfterPop;
       pendingAfterPop = null;
-      next?.();
+      if (next) next();
+      else current?.save();
       pauseAll();
       playVisible();
     }, 300);
@@ -1221,7 +1226,11 @@
         : [];
       const page = Number.isInteger(saved.page) && saved.page >= -1 ? saved.page : -1;
       const index = Number.isInteger(saved.index) ? Math.max(0, Math.min(saved.index, posts.length - 1)) : 0;
-      const thread = typeof saved.thread?.thread === 'string' && typeof saved.thread.id === 'string' ? saved.thread : null;
+      const rawThread = saved.thread;
+      const threadUrl = rawThread && typeof rawThread.thread === 'string' ? safeUrl(rawThread.thread, location.href) : null;
+      const thread = threadUrl && isHttpUrl(threadUrl) && isSameOrigin(threadUrl) && typeof rawThread.id === 'string'
+        ? { thread: threadUrl.href.split('#')[0], id: rawThread.id }
+        : null;
       return { at: saved.at, board: saved.board, page, pages, posts, index, thread };
     } catch { return null; }
   }
@@ -1403,12 +1412,12 @@
           const unvisited = [...known.values()].filter(u => !visited.has(u));
           if (!unvisited.length) { drainedBoards.add(board); return; }
           const url = unvisited[Math.floor(Math.random() * unvisited.length)];
-          visited.add(url);
           if (!doc || url !== first) {
             try {
               doc = await fetchDoc(url, signal, 15000);
             } catch (err) {
               if (err.status === 404 || err.status === 410) {
+                visited.add(url);
                 for (const [num, href] of [...known.entries()]) {
                   if (href === url) known.delete(num);
                 }
@@ -1417,6 +1426,7 @@
             }
             mergePagerLinks(known, doc, url, board);
           }
+          visited.add(url);
           const allOps = parsePosts(doc, url).filter(p => p.op);
           if (!allOps.length && known.size <= 1) emptyBoards.add(board);
           if (![...known.values()].some(u => !visited.has(u))) drainedBoards.add(board);

@@ -77,16 +77,22 @@ object UpdateChecker {
     }
 
     internal fun extractTagFromLocation(location: String?): Pair<String, String>? {
-        val safeLocation = location ?: return null
-        if (!isAllowedReleaseUrl(safeLocation)) return null
+        val raw = location?.trim() ?: return null
+        if (raw.isEmpty() || raw.contains("..") || raw.contains('\\')) return null
+        val resolved = try {
+            URL(URL(LATEST_WEB_URL), raw).toString()
+        } catch (_: Exception) {
+            return null
+        }
+        if (!isAllowedReleaseUrl(resolved)) return null
         val path = try {
-            URI(safeLocation).rawPath ?: return null
+            URI(resolved).rawPath ?: return null
         } catch (_: Exception) {
             return null
         }
         val tag = RELEASE_TAG_PATH_PATTERN.matchEntire(path)?.groupValues?.getOrNull(1) ?: return null
         val version = normalizeVersion(tag) ?: return null
-        return version to safeLocation
+        return version to resolved
     }
 
     fun skipVersion(prefs: SharedPreferences, version: String) {

@@ -44,6 +44,11 @@ class CoreUnitTest {
             "2.14" to "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.14",
             UpdateChecker.extractTagFromLocation("https://github.com/lurkilurki/karachan-feed/releases/tag/v2.14"),
         )
+        assertEquals(
+            "2.15" to "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.15",
+            UpdateChecker.extractTagFromLocation("/lurkilurki/karachan-feed/releases/tag/v2.15"),
+        )
+        assertNull(UpdateChecker.extractTagFromLocation("/lurkilurki/karachan-feed/releases/tag/../v2.15"))
         assertNull(UpdateChecker.extractTagFromLocation("https://github.com/lurkilurki/karachan-feed/releases/latest"))
         assertNull(UpdateChecker.extractTagFromLocation("https://evil.example/lurkilurki/karachan-feed/releases/tag/v2.14"))
         assertNull(UpdateChecker.extractTagFromLocation("https://github.com/lurkilurki/karachan-feed/releases/tag/nightly"))

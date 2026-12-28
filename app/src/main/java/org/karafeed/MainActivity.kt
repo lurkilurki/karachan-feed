@@ -136,7 +136,8 @@ class MainActivity : Activity() {
                 // Without this a bad certificate, such as a hotel's login page or a wrong clock, leaves an empty screen.
                 override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                     handler.cancel()
-                    if (isSite(Uri.parse(error.url))) {
+                    val badUrl = error.url ?: return
+                    if (isSite(Uri.parse(badUrl))) {
                         showLoadError(view, START, "niezaufany certyfikat; sprawdź logowanie do Wi-Fi oraz datę w telefonie")
                     }
                 }
@@ -274,7 +275,7 @@ class MainActivity : Activity() {
         setIntent(intent)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         val data = intent.data ?: return
-        if (!isSite(data) || isFinishing || isDestroyed) return
+        if (!isSite(data) || webDestroyed || isFinishing || isDestroyed) return
         web.loadUrl(data.toString())
     }
 
@@ -286,7 +287,7 @@ class MainActivity : Activity() {
             .setMessage("Nie udało się połączyć z karachan.org ($reason).")
             .setPositiveButton("Spróbuj ponownie") { _, _ ->
                 errorDialog = null
-                view.loadUrl(retryUrl)
+                if (!webDestroyed && !isFinishing && !isDestroyed) view.loadUrl(retryUrl)
             }
             .setNegativeButton("Zamknij") { _, _ ->
                 errorDialog = null
@@ -359,7 +360,7 @@ class MainActivity : Activity() {
             web.canGoBack() -> web.goBack()
             // WebView skips a panel that opened without a touch, such as the thread of a link; the page can still close it.
             else -> web.evaluateJavascript("history.state?.layer ? (history.back(), 1) : 0") { closed ->
-                if (closed != "1") moveTaskToBack(true)
+                if (!isFinishing && !isDestroyed && closed != "1") moveTaskToBack(true)
             }
         }
     }
@@ -378,7 +379,7 @@ class MainActivity : Activity() {
         fun haptic(token: String) {
             if (!valid(token)) return
             runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
                 web.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
             }
         }
@@ -441,7 +442,9 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun share(token: String, url: String) {
             if (!valid(token) || url.length > 2_000) return
-            val uri = Uri.parse(url)
+            val clean = url.trim()
+            if (clean.contains('\u0000') || clean.contains('\n') || clean.contains('\r')) return
+            val uri = Uri.parse(clean)
             if (!isSite(uri)) return
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread

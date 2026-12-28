@@ -703,14 +703,15 @@ try {
   await js(`(() => {
     const evil = 'https://evil.invalid/';
     const poison = JSON.stringify({ at: Date.now(), board: 's', page: 0, pages: [[1, evil + 's/1.html']], index: 0,
+      thread: { thread: evil + 's/res/1.html', id: '1' },
       posts: [{ id: '1', op: true, files: [[evil + 'x.png', evil + 't.png']], html: 'zatrute', thread: evil + 's/res/1.html', board: 's', time: '', stamp: 1 }] });
     document.addEventListener('visibilitychange', () => localStorage.setItem('karaFeedPlace3', poison));
     window.oldPage = true;
   })()`);
   await send('Page.navigate', { url: `${origin}/s/` });
   await until(`!window.oldPage && all('article').length > 0`);
-  assert.deepEqual(await js(`[root.textContent.includes('zatrute'), root.innerHTML.includes('evil.invalid'), all('article')[0].querySelectorAll('.open').length]`),
-    [true, false, 0], 'the saved post is read, but nothing in it leads to another site');
+  assert.deepEqual(await js(`[root.textContent.includes('zatrute'), root.innerHTML.includes('evil.invalid'), all('article')[0].querySelectorAll('.open').length, all('.layer').length]`),
+    [true, false, 0, 0], 'the saved post is read, but nothing in it leads to another site');
 
   // 3. copyFormatted handles malformed hrefs, whitespace/uppercase external links, and whitespace-separated pulse banners.
   const origS = pages['/s/'];
