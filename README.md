@@ -2,6 +2,15 @@
 
 Karachan is an Android client for [karachan.org](https://karachan.org). It replaces the site's board pages with a focused, full-screen feed while keeping the site's threads and media accessible.
 
+## Download
+
+Official signed APKs are published on [GitHub Releases](https://github.com/lurkilurki/karachan-feed/releases/latest).
+
+Verify downloads against the official signing certificate (`CN=Karachan`):
+
+- **Cert SHA-256:** `d820955a1844683932131207f7dc13e6d1fd2764a9dfe55bee9d81d42546b676`
+- **APK SHA-256** is listed on each release page.
+
 ## How it works
 
 The app is intentionally small and has three main parts:
@@ -20,8 +29,9 @@ The app starts at `/s/`. A newly launched session opens the random feed; returni
 - Board directory with search and balanced random posts sampled without replacement across boards and pages, with cross-refresh repeat protection and media-URL deduplication.
 - Thread panel with quote navigation, newest/oldest sorting, and a full-screen media viewer.
 - Bookmarks stored locally (up to 100).
-- Saved reading position and a board-scoped offline feed cache.
-- Optional hiding of previously seen posts.
+- Saved reading position (with thread state) and a bounded offline feed cache (up to 20 posts).
+- Optional hiding of previously seen posts, plus compact recent-seen repeat protection (up to 1,200 IDs) in `Losowe` (reset by **Losuj od nowa**).
+- View filters (`Wszystko`, `Obrazki`, `Wideo`, `Tekst`) with the active filter and current mode (`Losowe` vs board) clearly marked.
 
 ### Media
 - Image and video feeds with horizontal carousels for posts containing multiple files.
@@ -58,7 +68,7 @@ Without them, the release build is signed with the local debug key, which is fin
 
 ## Regression tests
 
-The feed regression suite runs the actual `feed.js` in headless Chrome against a local, synthetic board. It covers feed parsing and rendering, navigation and history, touch gestures, media lazy-loading, save/share bridge behavior, offline recovery, bookmarks, filters, hiding seen posts, video speed, thread and page links, returning to the saved place after a link, an expired browser check or a restart, and previously fixed regressions. Android handing a link over from another app is not covered.
+The feed regression suite runs the actual `feed.js` in headless Chrome against a local, synthetic board. It covers feed parsing and rendering, navigation and history, touch gestures, media lazy-loading, save/share bridge behavior, offline recovery, bookmarks, filters, hiding seen posts, video speed, thread and page links, returning to the saved place after a link, an expired browser check or a restart, balanced `Losowe` shuffling/filtering/interleaving, cross-refresh repeat protection, bounded cache storage, multi-file viewer slide alignment, and previously fixed regressions. Android handing a link over from another app is not covered.
 
 Requirements: Node.js 22 or newer and Chrome/Chromium.
 
@@ -75,7 +85,7 @@ GitHub Actions runs the browser regression suite and builds the debug and releas
 - **No backend or telemetry**: the app connects directly to `https://karachan.org` / `https://www.karachan.org` inside an Android WebView, disables WebView usage metrics, and disables Android backups.
 - **Native bridge isolation**: `KaraSaver` and `KaraHost` require a per-launch random token injected only at document start; file saves validate extensions (no SVG), magic bytes, filename characters, size, and concurrency in native code.
 - **WebView `localStorage`**: bookmarks, saved reading position, and seen-post history live in WebView `localStorage` for `karachan.org`, which same-origin site scripts can read or clear (they cannot access the native bridges or gallery files).
-- **Official builds**: if publishing releases publicly, only distribute APKs signed with your own private release keystore (kept outside this repository) via GitHub Releases, alongside their SHA-256 checksum.
+- **Official builds**: only download APKs from [GitHub Releases](https://github.com/lurkilurki/karachan-feed/releases), signed with the private release keystore (kept outside this repository). Verify the APK SHA-256 and signing certificate fingerprint listed under **Download**.
 
 ## License
 
