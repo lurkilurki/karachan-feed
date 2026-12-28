@@ -910,6 +910,27 @@ try {
   await until(`all('.layer').length === 0`);
   pages['/s/'] = origS;
 
+  // 4. An HTTP 500 /s/ page without cookies shows a clear error instead of skipping #regulamin.
+  const prevServer = server.listeners('request')[0];
+  let down500 = true;
+  server.removeAllListeners('request');
+  server.on('request', (req, res) => {
+    if (down500 && decodeURIComponent(req.url) === '/s/') {
+      res.writeHead(500, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end('<!doctype html><html><body><h1>500</h1></body></html>');
+    }
+    return prevServer(req, res);
+  });
+  await js(`(() => { document.cookie = 'regulamin=; max-age=0; path=/'; localStorage.clear(); sessionStorage.clear(); window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && root.textContent.includes('Nie udało się wczytać regulaminu')`);
+  assert.ok(await js(`root.textContent.includes('HTTP 500')`), 'shows HTTP 500 from navigation entry');
+  assert.equal(await js(`all('nav').length`), 0, 'does not render feed nav on 500 terms failure');
+  assert.ok(!(await js(`document.cookie.includes('regulamin=accepted')`)), 'never auto-accepts terms');
+  down500 = false;
+  await js(`(() => { window.oldPage = true; click('Spróbuj ponownie'); })()`);
+  await until(`!window.oldPage && root.textContent.includes('Akceptuję regulamin')`);
+
   console.log('feed test passed');
 } finally {
   chrome.removeAllListeners('exit');

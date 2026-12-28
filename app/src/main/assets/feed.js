@@ -1943,8 +1943,17 @@
           button('Pokaż regulamin', showTerms, 'primary'),
         )))));
     };
-    if (!terms || /(?:^|;\s*)regulamin=accepted(?:;|$)/.test(document.cookie)) return begin();
-    showTerms();
+    const accepted = /(?:^|;\s*)regulamin=accepted(?:;|$)/.test(document.cookie);
+    if (!accepted && terms) return showTerms();
+    // An error page has neither #regulamin nor posts; that is not consent.
+    if (!accepted && !document.querySelector(POST)) {
+      const code = performance.getEntriesByType('navigation')[0]?.responseStatus || 0;
+      return replace(root, message(
+        `Nie udało się wczytać regulaminu karachan.org${code >= 400 ? ` (HTTP ${code})` : ''}.`,
+        button('Spróbuj ponownie', () => location.reload(), 'primary'),
+        button('Pokaż zwykłą stronę', () => host.remove())));
+    }
+    return begin();
   }
   if (document.readyState === 'loading') {
     addEventListener('DOMContentLoaded', start, { once: true });
