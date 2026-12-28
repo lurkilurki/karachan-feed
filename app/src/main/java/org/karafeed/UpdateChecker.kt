@@ -1,6 +1,7 @@
 package org.karafeed
 
 import android.content.SharedPreferences
+import android.util.Log
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
@@ -12,16 +13,26 @@ data class AvailableUpdate(
     val releaseUrl: String,
 )
 
+sealed class UpdateCheckResult {
+    data class Available(val update: AvailableUpdate) : UpdateCheckResult()
+    data class UpToDate(val currentVersion: String) : UpdateCheckResult()
+    data class Failed(val reason: String) : UpdateCheckResult()
+    object Skipped : UpdateCheckResult()
+}
+
 /**
  * Checks the repository's latest GitHub Release in native code (never inside the WebView).
- * Opens the validated HTTPS release URL in the browser instead of requesting install permissions.
+ * Prefers the GitHub /releases/latest redirect (no unauthenticated API rate limit),
+ * falling back to api.github.com if needed.
  */
 object UpdateChecker {
+    private const val TAG = "KaraUpdate"
     private const val REPO_PATH = "lurkilurki/karachan-feed"
+    private const val LATEST_WEB_URL = "https://github.com/$REPO_PATH/releases/latest"
     private const val LATEST_API_URL = "https://api.github.com/repos/$REPO_PATH/releases/latest"
     private const val RELEASES_PREFIX = "https://github.com/$REPO_PATH/releases/"
     private const val CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
-    private const val TIMEOUT_MS = 5_000
+    private const val TIMEOUT_MS = 10_000
     private const val MAX_RESPONSE_BYTES = 128 * 1024
 
     private const val KEY_LAST_CHECK = "update_last_check_ms"
@@ -29,6 +40,7 @@ object UpdateChecker {
 
     private val VERSION_PATTERN = Regex("^(\\d+(?:\\.\\d+){0,3})$")
     private val RELEASE_PATH_PATTERN = Regex("^/$REPO_PATH/releases/(?:latest|tag/[A-Za-z0-9._-]+)$")
+    private val RELEASE_TAG_PATH_PATTERN = Regex("^/$REPO_PATH/releases/tag/([A-Za-z0-9._-]+)$")
 
     fun normalizeVersion(raw: String?): String? {
         val cleaned = raw?.trim()?.removePrefix("v")?.removePrefix("V") ?: return null
@@ -64,31 +76,100 @@ object UpdateChecker {
         }
     }
 
+    internal fun extractTagFromLocation(location: String?): Pair<String, String>? {
+        val safeLocation = location ?: return null
+        if (!isAllowedReleaseUrl(safeLocation)) return null
+        val path = try {
+            URI(safeLocation).rawPath ?: return null
+        } catch (_: Exception) {
+            return null
+        }
+        val tag = RELEASE_TAG_PATH_PATTERN.matchEntire(path)?.groupValues?.getOrNull(1) ?: return null
+        val version = normalizeVersion(tag) ?: return null
+        return version to safeLocation
+    }
+
     fun skipVersion(prefs: SharedPreferences, version: String) {
         val normalized = normalizeVersion(version) ?: return
         prefs.edit().putString(KEY_SKIPPED_VERSION, normalized).apply()
     }
 
-    fun checkIfDue(prefs: SharedPreferences, currentVersion: String?, force: Boolean = false): AvailableUpdate? {
-        val current = normalizeVersion(currentVersion) ?: return null
+    fun check(prefs: SharedPreferences, currentVersion: String?, force: Boolean = false): UpdateCheckResult {
+        val current = normalizeVersion(currentVersion) ?: return UpdateCheckResult.Failed("nieznana wersja")
         val now = System.currentTimeMillis()
         if (!force) {
             val lastCheck = prefs.getLong(KEY_LAST_CHECK, 0L)
-            if (lastCheck in 1..now && now - lastCheck < CHECK_INTERVAL_MS) return null
+            if (lastCheck in 1..now && now - lastCheck < CHECK_INTERVAL_MS) return UpdateCheckResult.Skipped
         }
+
+        val webResult = checkViaRedirect(current)
+        val outcome = if (webResult is UpdateCheckResult.Failed) {
+            Log.w(TAG, "redirect check failed (${webResult.reason}), trying API fallback")
+            val apiResult = checkViaApi(current)
+            if (apiResult is UpdateCheckResult.Failed) webResult else apiResult
+        } else {
+            webResult
+        }
+
+        if (outcome !is UpdateCheckResult.Failed) {
+            prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
+        } else {
+            Log.w(TAG, "update check failed: ${outcome.reason}")
+        }
+
+        if (outcome is UpdateCheckResult.Available && !force) {
+            if (prefs.getString(KEY_SKIPPED_VERSION, null) == outcome.update.version) {
+                return UpdateCheckResult.Skipped
+            }
+        }
+        return outcome
+    }
+
+    private fun checkViaRedirect(current: String): UpdateCheckResult {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(LATEST_WEB_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                instanceFollowRedirects = false
+                useCaches = false
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                setRequestProperty("User-Agent", "KarachanFeed/$current")
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")
+                val (latest, safeUrl) = extractTagFromLocation(location)
+                    ?: return UpdateCheckResult.Failed("nieprawidłowy adres wydania")
+                return if (isNewer(latest, current)) {
+                    UpdateCheckResult.Available(AvailableUpdate(version = latest, releaseUrl = safeUrl))
+                } else {
+                    UpdateCheckResult.UpToDate(current)
+                }
+            }
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) return UpdateCheckResult.UpToDate(current)
+            UpdateCheckResult.Failed("HTTP $code")
+        } catch (_: Exception) {
+            UpdateCheckResult.Failed("brak połączenia")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun checkViaApi(current: String): UpdateCheckResult {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(LATEST_API_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = false
+                useCaches = false
                 connectTimeout = TIMEOUT_MS
                 readTimeout = TIMEOUT_MS
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "KarachanFeed/$current")
             }
             val code = conn.responseCode
-            prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
-            if (code != HttpURLConnection.HTTP_OK) return null
+            if (code != HttpURLConnection.HTTP_OK) return UpdateCheckResult.Failed("HTTP $code")
             val body = conn.inputStream.use { input ->
                 val buf = ByteArray(4096)
                 val out = java.io.ByteArrayOutputStream()
@@ -97,21 +178,23 @@ object UpdateChecker {
                     val read = input.read(buf)
                     if (read <= 0) break
                     total += read
-                    if (total > MAX_RESPONSE_BYTES) return null
+                    if (total > MAX_RESPONSE_BYTES) return UpdateCheckResult.Failed("odpowiedź za duża")
                     out.write(buf, 0, read)
                 }
                 out.toString(Charsets.UTF_8.name())
             }
             val json = JSONObject(body)
-            if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) return null
-            val latest = normalizeVersion(json.optString("tag_name", "")) ?: return null
-            if (!isNewer(latest, current)) return null
-            if (prefs.getString(KEY_SKIPPED_VERSION, null) == latest) return null
+            if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
+                return UpdateCheckResult.UpToDate(current)
+            }
+            val latest = normalizeVersion(json.optString("tag_name", ""))
+                ?: return UpdateCheckResult.Failed("nieprawidłowy tag")
+            if (!isNewer(latest, current)) return UpdateCheckResult.UpToDate(current)
             val htmlUrl = json.optString("html_url", "")
             val safeUrl = if (isAllowedReleaseUrl(htmlUrl)) htmlUrl else "${RELEASES_PREFIX}latest"
-            AvailableUpdate(version = latest, releaseUrl = safeUrl)
+            UpdateCheckResult.Available(AvailableUpdate(version = latest, releaseUrl = safeUrl))
         } catch (_: Exception) {
-            null
+            UpdateCheckResult.Failed("brak połączenia")
         } finally {
             conn?.disconnect()
         }

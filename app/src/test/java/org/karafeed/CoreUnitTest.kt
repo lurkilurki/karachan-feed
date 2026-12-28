@@ -39,6 +39,18 @@ class CoreUnitTest {
     }
 
     @Test
+    fun updateChecker_extractTagFromLocation() {
+        assertEquals(
+            "2.14" to "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.14",
+            UpdateChecker.extractTagFromLocation("https://github.com/lurkilurki/karachan-feed/releases/tag/v2.14"),
+        )
+        assertNull(UpdateChecker.extractTagFromLocation("https://github.com/lurkilurki/karachan-feed/releases/latest"))
+        assertNull(UpdateChecker.extractTagFromLocation("https://evil.example/lurkilurki/karachan-feed/releases/tag/v2.14"))
+        assertNull(UpdateChecker.extractTagFromLocation("https://github.com/lurkilurki/karachan-feed/releases/tag/nightly"))
+        assertNull(UpdateChecker.extractTagFromLocation(null))
+    }
+
+    @Test
     fun mediaSaver_foldersHaveTrailingSlash() {
         assertTrue(MediaSaver.IMAGE_FOLDER.endsWith("/"))
         assertTrue(MediaSaver.VIDEO_FOLDER.endsWith("/"))

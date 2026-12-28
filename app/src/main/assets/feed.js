@@ -22,6 +22,7 @@
     copy: typeof hostBridge.copy === 'function' ? hostBridge.copy.bind(hostBridge) : null,
     share: hostBridge.share.bind(hostBridge),
     openLinkSettings: hostBridge.openLinkSettings.bind(hostBridge),
+    checkUpdates: typeof hostBridge.checkUpdates === 'function' ? hostBridge.checkUpdates.bind(hostBridge) : null,
   };
 
   const SAVE_TOKEN = '@SAVE_TOKEN@';
@@ -1541,6 +1542,9 @@
       }, 'board'),
       hostReady ? button('Otwieraj linki karachan.org w tej aplikacji…', event => {
         if (event.isTrusted) _host.openLinkSettings(SAVE_TOKEN);
+      }, 'board') : '',
+      hostReady && _host.checkUpdates ? button('Sprawdź aktualizacje', event => {
+        if (event.isTrusted) _host.checkUpdates(SAVE_TOKEN);
       }, 'board') : ''));
   }
 

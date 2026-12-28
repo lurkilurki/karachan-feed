@@ -62,6 +62,8 @@ class MainActivity : Activity() {
     private var updateDialog: AlertDialog? = null
     private var backCallback: OnBackInvokedCallback? = null
     private var webDestroyed = false
+    @Volatile
+    private var updateCheckRunning = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -193,7 +195,7 @@ class MainActivity : Activity() {
         }
         // After a restart feed.js returns to the saved place; the link that once opened the app is old by then.
         web.loadUrl(if (savedInstanceState == null) launchUrl() else START)
-        if (savedInstanceState == null) checkForUpdates()
+        if (savedInstanceState == null) checkForUpdates(manual = false)
     }
 
     private fun currentVersionName(): String? = try {
@@ -202,13 +204,33 @@ class MainActivity : Activity() {
         null
     }
 
-    private fun checkForUpdates() {
+    private fun checkForUpdates(manual: Boolean) {
         val currentVersion = currentVersionName() ?: return
+        if (updateCheckRunning) {
+            if (manual) Toast.makeText(this, "Sprawdzam aktualizacje…", Toast.LENGTH_SHORT).show()
+            return
+        }
+        updateCheckRunning = true
+        if (manual) Toast.makeText(this, "Sprawdzam aktualizacje…", Toast.LENGTH_SHORT).show()
         val appPrefs = prefs
         Thread({
-            val update = UpdateChecker.checkIfDue(appPrefs, currentVersion) ?: return@Thread
+            val result = try {
+                UpdateChecker.check(appPrefs, currentVersion, force = manual)
+            } finally {
+                updateCheckRunning = false
+            }
             runOnUiThread {
-                showUpdateDialog(currentVersion, update)
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when (result) {
+                    is UpdateCheckResult.Available -> showUpdateDialog(currentVersion, result.update)
+                    is UpdateCheckResult.UpToDate -> if (manual) {
+                        Toast.makeText(this, "Masz najnowszą wersję (${result.currentVersion})", Toast.LENGTH_SHORT).show()
+                    }
+                    is UpdateCheckResult.Failed -> if (manual) {
+                        Toast.makeText(this, "Nie udało się sprawdzić aktualizacji (${result.reason})", Toast.LENGTH_SHORT).show()
+                    }
+                    UpdateCheckResult.Skipped -> Unit
+                }
             }
         }, "kara-update-check").apply {
             isDaemon = true
@@ -386,6 +408,14 @@ class MainActivity : Activity() {
                 val clipboard = getSystemService(ClipboardManager::class.java) ?: return@runOnUiThread
                 clipboard.setPrimaryClip(ClipData.newPlainText("karachan", clean))
                 Toast.makeText(this@MainActivity, "Skopiowano", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun checkUpdates(token: String) {
+            if (!valid(token)) return
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) checkForUpdates(manual = true)
             }
         }
 
