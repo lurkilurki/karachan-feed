@@ -164,7 +164,7 @@ try {
       begin: (t, name) => { saved.name = name; begun.push(name); return 1; }, append: (t, id, b64) => { saved.data += atob(b64); return true; },
       finish: (t, id, ok) => { saved.ok = ok; if (ok) gallery.push(saved.name); return ok; } };
     window.hostCalls = [];
-    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'share', 'openLinkSettings', 'checkUpdates'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
+    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'share', 'openLinkSettings', 'checkUpdates', 'setTheme'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
     ${testJs}\n${testJs}` });
   await send('Page.navigate', { url: `${origin}/s/` });
 
@@ -515,8 +515,27 @@ try {
   await pause(500);
   assert.ok(await js(`root.textContent.includes('tech 0 0 start')`));
 
-  // Stars is the only look, and there is no button to change it.
-  assert.ok(!(await js(`all('button').some(b => b.ariaLabel === 'Motyw')`)));
+  // Roach is the default look; Settings change it at once, tell Android, and the choice survives a restart.
+  const look = `(() => { const s = getComputedStyle(root.querySelector('.feed')); return [s.backgroundColor, s.backgroundImage]; })()`;
+  const pickTheme = async name => {
+    await js(`click('Ustawienia')`);
+    await until(`all('.layer').length === 1`);
+    await js(`all('.seg button').find(b => b.textContent === '${name}').click()`);
+    await js(`all('.seg button').find(b => b.textContent === '${name}').scrollIntoView()`);
+    await pause(300);
+    await shot(`14-settings-${name}.png`);
+    await js(`click('Zamknij')`);
+    await until(`all('.layer').length === 0`);
+  };
+  const roach = await js(look);
+  assert.equal(roach[0], 'rgb(255, 254, 237)');
+  assert.ok(roach[1].includes('/img/themes/stars_5') && roach[1].includes('/img/themes/mitsuba_1'));
+  await shot('11-roach-feed.png');
+  await pickTheme('Stars');
+  assert.ok(await js(`hostCalls.some(c => c[0] === 'setTheme' && c[1] === 'stars')`), 'Android is told');
+  await js(`window.oldPage = true`);
+  await send('Page.navigate', { url: `${origin}/tech/` });
+  await until(`!window.oldPage && all('article').length > 0`);
   assert.equal(await js(`getComputedStyle(root.querySelector('.feed')).backgroundColor`), 'rgb(0, 0, 0)');
   assert.ok(await js(`getComputedStyle(root.querySelector('.feed')).backgroundImage.includes('${origin}/img/themes/stars_1')`));
   await js(`click('/s/')`);
@@ -533,6 +552,13 @@ try {
   await js(`click('Działy')`);
   await until(`all('.board').length === 36`);
   await shot('13-stars-boards.png');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  await pickTheme('Roach');
+  assert.deepEqual(await js(look), roach);
+  await js(`click('Działy')`);
+  await until(`all('.board').length === 36`);
+  await shot('13-roach-boards.png');
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
 

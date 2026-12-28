@@ -6,7 +6,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.media.AudioManager
 import android.net.Uri
 import android.net.http.SslError
@@ -75,6 +74,7 @@ class MainActivity : Activity() {
     private val updateDownloadCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (isStars()) setTheme(R.style.Theme_KaraFeed_Stars)
         super.onCreate(savedInstanceState)
         // Vertical only. Set before the window is shown, and again if a new link arrives.
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -539,10 +539,14 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun isStars() = prefs.getString("theme", null) == "stars"
+
     /** Colours the areas around the page: behind the status and navigation bars, and while a page loads. */
     @Suppress("DEPRECATION") // the replacements do not exist on every supported version
     private fun colorBars() {
-        val color = Color.BLACK // same as --bg in feed.js
+        val stars = isStars()
+        setTheme(if (stars) R.style.Theme_KaraFeed_Stars else R.style.Theme_KaraFeed) // for dialogs opened from now on
+        val color = getColor(if (stars) R.color.stars_bg else R.color.roach_bg)
         frame.setBackgroundColor(color)
         web.setBackgroundColor(color)
         window.decorView.setBackgroundColor(color)
@@ -550,16 +554,15 @@ class MainActivity : Activity() {
         window.statusBarColor = color
         window.navigationBarColor = color
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.setSystemBarsAppearance(
-                0,
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-            )
+            val darkIcons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (stars) 0 else darkIcons, darkIcons)
         } else {
             @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = window.decorView.systemUiVisibility and
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() and
-                View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+            val darkIcons = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            val others = window.decorView.systemUiVisibility and darkIcons.inv()
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (stars) others else others or darkIcons
         }
     }
 
@@ -608,6 +611,16 @@ class MainActivity : Activity() {
                 if (!isFinishing && !isDestroyed) {
                     Toast.makeText(this@MainActivity, clean, Toast.LENGTH_SHORT).show()
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun setTheme(token: String, name: String) {
+            if (!valid(token)) return
+            runOnUiThread {
+                if (webDestroyed || isFinishing || isDestroyed || isStars() == (name == "stars")) return@runOnUiThread
+                prefs.edit().putString("theme", if (name == "stars") "stars" else "roach").apply()
+                colorBars()
             }
         }
 

@@ -1,10 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.KaraFeed" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
-        <item name="android:statusBarColor">@android:color/black</item>
-        <item name="android:navigationBarColor">@android:color/black</item>
-        <!-- The app is always dark; light icons stay readable on the bars. -->
+    <!-- Roach, the default look. The window shown before the app starts always uses this one. -->
+    <style name="Theme.KaraFeed" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/roach_bg</item>
+        <item name="android:statusBarColor">@color/roach_bg</item>
+        <item name="android:navigationBarColor">@color/roach_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">#835B36</item>
+    </style>
+    <style name="Theme.KaraFeed.Stars" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/stars_bg</item>
+        <item name="android:statusBarColor">@color/stars_bg</item>
+        <item name="android:navigationBarColor">@color/stars_bg</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>

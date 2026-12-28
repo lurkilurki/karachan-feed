@@ -43,7 +43,7 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 - Udostępnianie linków (z panelu wątku).
 
 ### Zachowanie aplikacji
-- Jeden motyw (Stars), pionowa orientacja i integracja z przyciskiem Wstecz w Androidzie.
+- Dwa motywy z karachan.org w nowoczesnej wersji: `Roach` (domyślny, jasny) i `Stars` (ciemny), do wyboru w **Ustawienia → Motyw**; pionowa orientacja i integracja z przyciskiem Wstecz w Androidzie.
 - Obsługa akceptacji regulaminu i odzyskiwania po wygaśnięciu sprawdzania przeglądarki / anti-bot.
 - Zewnętrzne nawigacje w głównej ramce otwierają się poza aplikacją; UI feedu jest wstrzykiwane wyłącznie na obsługiwanych originach HTTPS Karachana.
 - Dostęp WebView do plików/content URI i mixed content są wyłączone, Safe Browsing jest włączony, a wywołania mostków natywnych wymagają tokena generowanego przy każdym uruchomieniu.
