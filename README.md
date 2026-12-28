@@ -29,7 +29,7 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 - Odświeżanie przez pociągnięcie w dół z pierwszego posta.
 - Lista działów z wyszukiwarką oraz zrównoważony tryb **Losowe** (tasowanie bez zwracania po działach i stronach, z ochroną przed powtórkami i deduplikacją URL mediów).
 - Panel wątku z nawigacją po cytowaniach, sortowaniem od najnowszych/najstarszych i pełnoekranową przeglądarką mediów.
-- Zakładki zapisywane lokalnie (do 100).
+- Zakładki (ulubione) zapisywane lokalnie (do 100) — dodawane i usuwane dwukrotnym dotknięciem posta.
 - Zapisywanie pozycji czytania (wraz ze stanem otwartego wątku) i ograniczony cache offline feedu (do 20 postów).
 - Opcjonalne ukrywanie wcześniej obejrzanych postów oraz kompaktowa ochrona przed powtórkami (do 1 200 ID) w `Losowe` (resetowana przez **Losuj od nowa**).
 - Filtry widoku (`Wszystko`, `Obrazki`, `Wideo`, `Tekst`) z wyraźnie zaznaczonym aktywnym filtrem i bieżącym trybem (`Losowe` vs dział).
@@ -41,7 +41,7 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 - Powiększanie obrazków i wideo dwoma palcami.
 - Wbudowane odtwarzanie wideo, przewijanie (scrubbing) oraz prędkości 1×, 1.5× i 2×.
 - Zapisywanie jednego lub wszystkich plików z posta do galerii Androida, z postępem i wykrywaniem duplikatów (w obrębie plików zapisanych przez bieżącą instalację — scoped storage).
-- Udostępnianie linków i kopiowanie treści postów.
+- Udostępnianie linków.
 
 ### Zachowanie aplikacji
 - Jeden motyw (Stars), pionowa orientacja i integracja z przyciskiem Wstecz w Androidzie.

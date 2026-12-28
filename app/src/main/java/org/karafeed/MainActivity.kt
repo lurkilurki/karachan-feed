@@ -3,8 +3,6 @@ package org.karafeed
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
@@ -606,19 +604,6 @@ class MainActivity : Activity() {
                 if (!isFinishing && !isDestroyed) {
                     Toast.makeText(this@MainActivity, clean, Toast.LENGTH_SHORT).show()
                 }
-            }
-        }
-
-        @JavascriptInterface
-        fun copy(token: String, text: String) {
-            if (!valid(token) || text.length > 12_000) return
-            val clean = text.replace("\u0000", "").trim().take(8000)
-            if (clean.isEmpty()) return
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                val clipboard = getSystemService(ClipboardManager::class.java) ?: return@runOnUiThread
-                clipboard.setPrimaryClip(ClipData.newPlainText("karachan", clean))
-                Toast.makeText(this@MainActivity, "Skopiowano", Toast.LENGTH_SHORT).show()
             }
         }
 

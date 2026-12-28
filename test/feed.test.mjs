@@ -368,21 +368,25 @@ try {
     await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y, id: 0 }] });
     await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
-  const textCard = await js(`all('article').findIndex(a => a.textContent.includes('plain text'))`);
-  await js(`(() => { hostCalls.length = 0; const b = [...all('article')[${textCard}].querySelectorAll('.tools button')]; b.forEach(x => x.click()); })()`);
-  assert.equal(await js(`hostCalls.length`), 0, 'a script cannot share');
-  await tap(textCard, 'Link');
-  await until(`hostCalls.some(c => c[0] === 'share')`);
-  assert.match(await js(`hostCalls.find(c => c[0] === 'share')[1]`), /\/s\/res\/\d+\.html#p\d+/);
+  // No clutter chips on feed cards (Kopiuj / Link / Zakładka removed); share lives inside threads.
+  assert.ok(!(await js(`all('article .tools button').length > 0`)), 'feed card bottom tools removed');
+  assert.ok(!(await js(`all('button').some(b => b.textContent === 'Kopiuj')`)), 'copy button removed');
   // Sound is always on, even if an earlier version stored it as off, and there is no button for it.
   assert.ok(await js(`all('video').length > 0 && all('video').every(v => !v.muted)`), 'an old stored mute is ignored');
   assert.ok(!(await js(`all('button').some(b => b.ariaLabel === 'Dźwięk')`)));
-  assert.ok(await js(`all('button').some(b => b.textContent === 'Kopiuj')`), 'post text can be copied');
   await js(`all('article')[1].scrollIntoView()`);
 
   await js(`all('article')[1].querySelector('.open').click()`);
   const order = `all('.row .meta').map(m => m.textContent.split(' · ')[1]).join()`;
   await until(`${order} === '1,2,4'`);
+  // Sharing from inside a thread needs a real tap, and hands over the post's address.
+  await js(`(() => { hostCalls.length = 0; root.querySelector('.row .tools button').click(); })()`);
+  assert.equal(await js(`hostCalls.length`), 0, 'a script cannot share');
+  const sharePt = await js(`(() => { const r = root.querySelector('.row .tools button').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: sharePt.x, y: sharePt.y, id: 0 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await until(`hostCalls.some(c => c[0] === 'share')`);
+  assert.match(await js(`hostCalls.find(c => c[0] === 'share')[1]`), /\/s\/res\/\d+\.html#p\d+/);
   assert.equal(await js(`root.querySelector('.posts').scrollTop`), 0, 'a thread opens at its first post');
   assert.ok(await js(`root.querySelector('.target .meta').textContent.endsWith('2')`), 'the post it was opened from is marked');
   await js(`click('Od najstarszych')`);
@@ -531,20 +535,29 @@ try {
     await send('Page.navigate', { url: origin + path });
     await until(`!window.oldPage && all('article').length > 0`);
   };
+  const dblTap = async cardIdx => {
+    await js(`all('article')[${cardIdx}].scrollIntoView()`);
+    await new Promise(done => setTimeout(done, 500));
+    const pt = await js(`(() => { const r = all('article')[${cardIdx}].getBoundingClientRect(); return { x: r.x + r.width * 0.35, y: r.y + r.height * 0.3 }; })()`);
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: pt.x, y: pt.y, id: 0 }] });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], after: 20 });
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: pt.x, y: pt.y, id: 0 }], after: 100 });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], after: 20 });
+  };
   await restart('/s/', `sessionStorage.karaBoard = 's'`);
   await until(`all('article').length === 4`);
-  await tap(1, 'Zakładka');
-  await until(`all('article')[1].textContent.includes('W zakładkach')`);
+  await dblTap(1);
+  await until(`all('article')[1].dataset.fav === '1' && root.textContent.includes('Dodano do ulubionych')`);
   await restart('/s/', `sessionStorage.karaBoard = 's'`);
-  assert.deepEqual(await js(`all('article').slice(0, 3).map(a => a.textContent.includes('W zakładkach'))`), [false, true, false]);
+  assert.deepEqual(await js(`all('article').slice(0, 3).map(a => a.dataset.fav === '1')`), [false, true, false]);
   await js(`click('Zakładki')`);
   await until(`all('.layer .board').length === 1`);
   await js(`all('.layer .board')[0].click()`);
   await until(`all('.row').length === 3 && root.querySelector('.target .meta').textContent.endsWith('2')`);
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
-  await tap(1, 'W zakładkach');
-  await until(`localStorage.karaBookmarks === '[]'`);
+  await dblTap(1);
+  await until(`localStorage.karaBookmarks === '[]' && !all('article')[1].dataset.fav`);
 
   // Every filter shows only its own kind of post.
   const kinds = `all('article').map(a => a.querySelector('.slide video') ? 'video' : a.querySelector('.slide img') ? 'image' : 'text').join()`;
