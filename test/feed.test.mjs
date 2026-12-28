@@ -1,0 +1,924 @@
+// Runs feed.js in headless Chrome against a made-up board. Usage: node test/feed.test.mjs [screenshot folder]
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const shots = process.argv[2];
+const feedJs = readFileSync(new URL('../app/src/main/assets/feed.js', import.meta.url), 'utf8');
+// Android writes whether it is coming back into the script; here the page's storage stands in for it.
+const testJs = feedJs.replace(`'@RETURNING@'`, `(localStorage.testReturning || 'false')`)
+  .replace(`'@SAVE_TOKEN@'`, `'token'`);
+// Minimal valid 1x1 PNG so magic-byte and MIME checks see a real raster image.
+const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+const file = name => `<div class="file"><a href="/s/src/${name}">${name}</a><a class="fileThumb" href="/s/src/${name}"><img src="/s/src/thumb/${name}.png"></a></div>`;
+const post = (thread, id, inner) => `<div class="post" id="p${id}"><span data-raw="${id}" class="dateTime">26/12/2026</span>
+  <a href="/s/res/${thread}.html#p${id}">No.</a>${inner}</div>`;
+const text = html => `<blockquote class="postMessage">${html}</blockquote>`;
+const pager = '<a href="/s/1.html">1</a><a href="/b/3.html">other board</a>';
+const p1 = post(1, 1, file('a.webm') + text('<span class="quote">&gt;implying</span><br>&lt;img src=x onerror=alert(1)&gt;<img src=x onerror="if (this.getRootNode() !== document) window.hacked = 1"><b onclick="hacked=1" style="color:red;position:fixed">gruby</b><s>sekret</s>'
+  + '<style>@keyframes pulse { 0% {background-color: #EA6045;} }</style><span style="animation: pulse 5s infinite">BANER</span>'));
+const p2 = post(1, 2, text('&gt;&gt;1<br>plain text'));
+const p4 = post(1, 4, file('new.png') + text('<a href="/s/res/9.html#p9">&gt;&gt;9</a><br>&gt;&gt;2<br>podpis pod obrazkiem'));
+const p9 = post(9, 9, file('b.png') + text(Array.from({ length: 60 }, (_, i) => `linia ${i}`).join('<br>')));
+const terms = '<div id="regulamin"><h1>Regulamin</h1><div>1. Zasada<br>2. Druga</div></div>';
+// The same post as the start of its own thread, which is how the main feed knows it.
+const starts = (html, id) => html.replace(`/s/res/1.html#p${id}`, `/s/res/${id}.html#p${id}`);
+const pages = {
+  '/s/': `<div class="thread">${p1}${post(1, 5, text('odpowiedź spoza feedu'))}${starts(p2, 2)}${post(3, 3, '')}${starts(p4, 4)}</div>${pager}${terms}`,
+  '/s/1.html': `<div class="thread">${starts(p2, 2)}${p9}</div>${pager}${terms}`,
+  '/s/res/9.html': `<div class="thread">${p9}</div>${terms}`,
+  '/s/res/1.html': `<div class="thread">${p1}${p2}${p4}</div>${terms}`,
+};
+// Like the site: its own script sets a second cookie a moment after loading.
+const siteScript = `<script>setTimeout(() => { document.cookie = 'kfps=x; path=/'; }, 1500); function accept() { throw new Error('zepsute'); }</script>`;
+let refuseAll = false;
+pages['/s/index.html'] = pages['/s/'];
+pages['/s/res/2.html'] = pages['/s/res/4.html'] = pages['/s/res/1.html'];
+// A longer board: every page takes a moment, like on a phone.
+const opened = [];
+for (let n = 0; n < 12; n++) {
+  const posts = Array.from({ length: 10 }, (_, i) => post(9000 - n * 10 - i, 9000 - n * 10 - i, text(`długi ${n}-${i}`))).join('');
+  const links = Array.from({ length: 11 }, (_, i) => `<a href="/*/${i + 1}.html">${i + 1}</a>`).join('');
+  pages[n ? `/*/${n}.html` : '/*/'] = `<div class="thread">${posts}</div>${links}${terms}`;
+}
+const randomRequests = [];
+let failBoard = false;
+let expired = ''; // an address the browser check blocks
+let brokenBoard = false;
+let hangNext = false;
+let breakFiles = false;
+let slowFile = '';
+let offline = false;
+let randomVideos = false;
+const refused = [];
+const wrap = body => `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${body}${siteScript}</body></html>`;
+const server = http.createServer((req, res) => {
+  if (offline) return req.socket.destroy();
+  if (expired && decodeURIComponent(req.url) === expired) { res.writeHead(403); return res.end(); }
+  if (req.url.startsWith('/s/src/')) {
+    if (req.url.endsWith('/thumb/a.webm.png')) { res.writeHead(404); return res.end(); } // the board's first file is deleted
+    const cookie = req.headers.cookie || '';
+    const ok = !refuseAll && /regulamin=accepted/.test(cookie) && /kfps=/.test(cookie);
+    if (!ok) refused.push(req.url);
+    if (ok && breakFiles && !req.url.includes('thumb')) { res.writeHead(500); return res.end(); }
+    const image = ok && !req.url.endsWith('.webm');
+    res.writeHead(ok ? (image ? 200 : 404) : 403, { 'content-type': image ? 'image/png' : 'text/plain', 'cache-control': 'no-store' });
+    if (slowFile && req.url.endsWith(`/${slowFile}`)) return void setTimeout(() => res.end(tinyPng), 5000);
+    return res.end(image ? tinyPng : '');
+  }
+  const url = decodeURIComponent(req.url);
+  const body = pages[url];
+  // Every other board: 5 pages with 5 threads, each an opening post and 2 replies. /z/ has one page and /noc/ is closed.
+  const other = url.match(/^\/(?!s\/|\*\/)([a-z0-9$]+)\/(?:(\d+)\.html)?$/);
+  if (other) {
+    const [, name, page = 0] = other;
+    randomRequests.push(url);
+    if (brokenBoard && name === 'b') { res.writeHead(502); return res.end('<h1>502</h1>'); }
+    if (hangNext) { hangNext = false; return; } // never answers
+    const count = randomVideos ? 15 : 5;
+    const threads = Array.from({ length: count }, (_, i) => {
+      const id = 100 + Number(page) * (randomVideos ? 200 : 50) + i * 10;
+      const vid = randomVideos && i >= 10
+        ? `<div class="file"><a class="fileThumb" href="/${name}/src/${name}_${page}_${id}.webm">v</a></div>`
+        : '';
+      return `<div class="thread">${post(id, id, vid + text(`${name} ${page} ${i} start`))}${
+        post(id, id + 1, text(`${name} ${id} odpowiedź`))}${post(id, id + 2, text(`${name} ${id} odpowiedź druga`))}</div>`;
+    }).join('').replaceAll('/s/res/', `/${name}/res/`);
+    const links = name === 'z' ? '' : [1, 2, 3, 4].map(n => `<a href="/${name}/${n}.html">${n}</a>`).join('');
+    res.writeHead(name === 'noc' ? 404 : 200, { 'content-type': 'text/html; charset=utf-8' });
+    return res.end(name === 'noc' ? '' : wrap(threads + links));
+  }
+  if (url.startsWith('/*/')) {
+    opened.push(url);
+    setTimeout(() => { res.writeHead(failBoard ? 500 : 200, { 'content-type': 'text/html; charset=utf-8' }); res.end(wrap(body)); }, 250);
+    return;
+  }
+  res.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(body ? wrap(body) : '');
+});
+await new Promise(done => server.listen(0, '127.0.0.1', done));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const profile = mkdtempSync(join(tmpdir(), 'kara-'));
+const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+  ...(process.env.CI ? ['--no-sandbox'] : []), // GitHub's Ubuntu blocks Chrome's sandbox; only the made-up board is opened
+  'about:blank']);
+try {
+  const debug = await new Promise((done, fail) => {
+    let log = '';
+    chrome.stderr.on('data', d => { log += d; const m = log.match(/127\.0\.0\.1:\d+/); if (m) done(m[0]); });
+    chrome.on('exit', () => fail(new Error(log)));
+  });
+  const target = (await (await fetch(`http://${debug}/json`)).json()).find(t => t.type === 'page');
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise(done => { socket.onopen = done; });
+  let n = 0;
+  const waiting = new Map();
+  socket.onmessage = ({ data }) => { const m = JSON.parse(data); waiting.get(m.id)?.(m); };
+  // Touches carry their own times, `after` ms apart, so a slow computer does not turn a flick into a slow drag.
+  let touchTime = 0;
+  const send = (method, { after = 16, ...params } = {}) => new Promise((done, fail) => {
+    if (method === 'Input.dispatchTouchEvent') {
+      touchTime = params.type === 'touchStart' ? Date.now() : touchTime + after;
+      params.timestamp = touchTime / 1000;
+    }
+    waiting.set(++n, m => m.error ? fail(new Error(m.error.message)) : done(m.result));
+    socket.send(JSON.stringify({ id: n, method, params }));
+  });
+  const js = async expression => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate',
+      { expression: `(() => { const root = [...document.documentElement.children].find(el => el.shadowRoot).shadowRoot; const all = q => [...root.querySelectorAll(q)];
+        const click = label => all('button').findLast(b => (b.ariaLabel || b.textContent).includes(label)).click(); return ${expression}; })()`, returnByValue: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    return result.value;
+  };
+  const until = async (expression, tries = 120) => {
+    for (let i = 0; i < tries; i++) {
+      if (await js(expression).catch(() => false)) return;
+      await new Promise(done => setTimeout(done, 100));
+    }
+    assert.fail(`never became true: ${expression}`);
+  };
+  const shot = async name => {
+    if (!shots) return;
+    await new Promise(done => setTimeout(done, 400));
+    writeFileSync(join(shots, name), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+  };
+  await send('Page.enable');
+  await send('Emulation.setDeviceMetricsOverride', { width: 393, height: 850, deviceScaleFactor: 1.5, mobile: true });
+  // As in the app, the script runs before the page's own, with the bridges in place. On older WebViews it may be injected more than once.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!localStorage.freshStart) sessionStorage.karaBoard ??= 's';
+    localStorage.karaMuted = '1';
+    delete Promise.any; delete Array.prototype.at; // older WebViews lack them
+    window.saved = { data: '' };
+    window.gallery = []; window.begun = [];
+    window.KaraSaver = {
+      exists: (t, name) => gallery.includes(name),
+      begin: (t, name) => { saved.name = name; begun.push(name); return 1; }, append: (t, id, b64) => { saved.data += atob(b64); return true; },
+      finish: (t, id, ok) => { saved.ok = ok; if (ok) gallery.push(saved.name); return ok; } };
+    window.hostCalls = [];
+    window.KaraHost = Object.fromEntries(['toast', 'haptic', 'copy', 'share', 'openLinkSettings'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
+    ${testJs}\n${testJs}` });
+  await send('Page.navigate', { url: `${origin}/s/` });
+
+  await until(`root.textContent.includes('2. Druga')`);
+  assert.equal(await js(`all('article').length`), 0, 'nothing is shown before the terms are accepted');
+  await shot('1-terms.png');
+  await js(`click('Akceptuję')`);
+  await until(`all('article').length > 0`);
+  refused.length = 0;
+
+  await until(`all('article').length === 4 && root.textContent.includes('ostatnia strona')`);
+  assert.ok(!(await js(`root.textContent.includes('spoza feedu')`)), 'replies are not in the feed');
+  await until(`all('article img')[0].naturalWidth > 0`);
+  assert.deepEqual(refused, [], 'files are allowed after accepting');
+  assert.ok(await js(`all('article')[0].textContent.includes('podpis')`), 'the newest post comes first');
+  assert.equal(await js(`all('article img').length`), 2, 'post text must never become HTML');
+  assert.deepEqual(await js(`all('.green').map(g => g.textContent)`), ['>implying']);
+  assert.ok(await js(`all('article').every(a => a.offsetHeight === innerHeight)`), 'each post fills the screen');
+  await shot('2-feed.png');
+  // A finger drag that starts on a picture must move the feed, never the picture.
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  assert.ok(await js(`all('.media').every(m => { m.scrollTop = 50; const moved = m.scrollTop; m.scrollTop = 0; return moved === 0; })`), 'pictures cannot move up or down');
+  const drag = async (from, to) => {
+    const point = (type, y) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 190, y, id: 0 }] });
+    await point('touchStart', from);
+    for (let i = 1; i <= 6; i++) {
+      await point('touchMove', from + (to - from) * i / 6);
+      await new Promise(done => setTimeout(done, 16));
+    }
+    await point('touchEnd');
+  };
+  await drag(700, 420);
+  await until(`Math.round(root.querySelector('.feed').scrollTop / innerHeight) === 1`);
+  await js(`all('article')[1].scrollIntoView()`);
+  await shot('3-text.png');
+
+  // Formatting is shown, the code behind it is not, and nothing outside the fixed list gets through.
+  assert.ok(!(await js(`root.textContent.includes('keyframes pulse {') || root.textContent.includes('EA6045')`)));
+  assert.equal(await js(`root.querySelector('article .pulse').textContent`), 'BANER');
+  assert.deepEqual(await js(`(() => { const b = root.querySelector('article .text b'); return [b.style.color, b.style.position, b.onclick, window.hacked ?? null]; })()`), ['red', '', null, null]);
+
+  // Long text is folded and lets swipes through; a tap unfolds it and makes it scroll.
+  assert.deepEqual(await js(`all('article .more').map(m => m.hidden)`), [true, true, true, false], 'only the long text can be unfolded');
+  const long = `all('article')[3].querySelector('.text')`;
+  await new Promise(done => setTimeout(done, 1000)); // let the earlier swipe finish
+  const middle = await (async () => {
+    await js(`all('article')[3].scrollIntoView()`);
+    await new Promise(done => setTimeout(done, 400));
+    return js(`(() => { const r = ${long}.getBoundingClientRect(); return { x: 100, y: Math.round(r.top + r.height / 2), height: r.height }; })()`);
+  })();
+  assert.ok(middle.height < 90, 'folded to three lines');
+  await shot('7-folded.png');
+  const swipe = async (y, yDistance) => {
+    const point = (type, yy) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 100, y: yy, id: 0 }] });
+    await point('touchStart', y);
+    for (let i = 1; i <= 6; i++) {
+      await point('touchMove', y + yDistance * i / 6);
+      await new Promise(done => setTimeout(done, 12));
+    }
+    await point('touchEnd');
+  };
+  const at = `Math.round(root.querySelector('.feed').scrollTop / innerHeight)`;
+  await js(`(() => { all('article')[2].scrollIntoView(); all('article')[3].scrollIntoView(); })()`);
+  await swipe(middle.y, -600);
+  await until(`${at} === 4`);
+  await new Promise(done => setTimeout(done, 1000)); // let the swipe finish, or it carries on after the next line
+  await js(`all('article')[3].scrollIntoView()`);
+  await new Promise(done => setTimeout(done, 500));
+  assert.equal(await js(at), 3);
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: middle.x, y: middle.y, id: 0 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await until(`${long}.clientHeight > 300`);
+  await shot('8-open.png');
+  await swipe(600, -250);
+  await until(`${long}.scrollTop > 100`);
+  assert.equal(await js(at), 3, 'reading unfolded text does not move the feed');
+  await js(`click('Zwiń')`);
+  await until(`${long}.clientHeight < 90`);
+
+  // Holding a finger on text must not select it, or Android's copy menu stays on the screen while scrolling.
+  await js(`(() => { window.selected = 0; document.addEventListener('selectionchange', () => { if (String(getSelection()) || getSelection().type === 'Range') window.selected++; }); })()`);
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: middle.x - 60, y: middle.y, id: 0 }] });
+  await new Promise(done => setTimeout(done, 1200));
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', after: 1200, touchPoints: [] });
+  await new Promise(done => setTimeout(done, 300));
+  assert.equal(await js(`window.selected`), 0, 'a long press selects nothing');
+  assert.deepEqual(await js(`[...new Set(all('.text, .meta, button').map(e => getComputedStyle(e).userSelect))]`), ['none']);
+  if (await js(`${long}.clientHeight > 90`)) await js(`click('Zwiń')`);
+
+  // Pictures far from the screen are released and come back.
+  assert.equal(await js(`all('article')[0].querySelector('.slide img').getAttribute('src')`), null);
+  await js(`all('article')[0].scrollIntoView()`);
+  await until(`all('article')[0].querySelector('.slide img').naturalWidth > 0`);
+
+  // Moving the feed in the middle of a swipe must not leave it between two posts.
+  await swipe(700, -300);
+  await js(`(() => { root.querySelector('.feed').scrollTop = innerHeight * 2; })()`);
+  await new Promise(done => setTimeout(done, 2000));
+  assert.equal(await js(`root.querySelector('.feed').scrollTop % innerHeight`), 0, 'the feed rests on a post');
+
+  // Swipes land fast, one post at a time; a slow, short drag goes back; a swipe during the animation still counts.
+  const settled = `!root.querySelector('.feed').style.scrollSnapType && root.querySelector('.feed').scrollTop % innerHeight === 0`;
+  const finger = (type, y, after) => send('Input.dispatchTouchEvent', { type, after, touchPoints: type === 'touchEnd' ? [] : [{ x: 100, y, id: 0 }] });
+  const flick = async (from, to, wait = 10) => {
+    await finger('touchStart', from);
+    for (let i = 1; i <= 6; i++) { await finger('touchMove', from + (to - from) * i / 6, wait); await new Promise(done => setTimeout(done, wait)); }
+    await finger('touchEnd');
+  };
+  await js(`(() => { root.querySelector('.feed').scrollTop = 0; })()`);
+  await new Promise(done => setTimeout(done, 300));
+  await js(`(() => { const f = root.querySelector('.feed'); window.glideMs = 0;
+    f.addEventListener('touchend', () => { const t = performance.now(); const wait = () => { if (f.style.scrollSnapType) requestAnimationFrame(wait); else window.glideMs = performance.now() - t; }; requestAnimationFrame(wait); }, { once: true }); })()`);
+  await flick(600, 400);
+  await until(`${at} === 1 && ${settled} && window.glideMs > 0`);
+  const glideMs = await js(`window.glideMs`);
+  assert.ok(glideMs < 350, `the animation takes ${glideMs} ms`);
+  await flick(400, 600);
+  await until(`${at} === 0 && ${settled}`);
+  await flick(600, 500, 120);
+  await until(settled);
+  assert.equal(await js(at), 0, 'a short slow drag returns to the same post');
+  await flick(600, 400);
+  await flick(600, 400);
+  await until(`${at} === 2 && ${settled}`);
+  await flick(800, 50);
+  await until(settled);
+  assert.equal(await js(at), 3, 'a long swipe moves by one post');
+  await js(`(() => { root.querySelector('.feed').scrollTop = 0; })()`);
+  const quickPull = async () => { await finger('touchStart', 400); await finger('touchMove', 500); await finger('touchMove', 600); await finger('touchEnd'); };
+  await quickPull();
+  await until(settled);
+  assert.equal(await js(at), 0, 'the first post stays');
+  assert.ok(!(await js(`hostCalls.some(c => c[0] === 'haptic')`)), 'scrolling does not vibrate');
+  assert.ok(!(await js(`root.textContent.includes('Na górę')`)), 'nothing on screen jumps to the top');
+
+  // Pulling the first post down reloads the board; a quick flick, or pulling back up before letting go, does not.
+  await js(`(() => { window.oldCard = all('article')[0]; })()`);
+  await quickPull();
+  await until(settled);
+  await finger('touchStart', 300);
+  for (const y of [350, 420, 500]) { await finger('touchMove', y, 120); await new Promise(done => setTimeout(done, 120)); }
+  await finger('touchMove', 510);
+  assert.equal(await js(`root.querySelector('.pill:not([hidden])')?.textContent`), 'Puść, aby odświeżyć');
+  await finger('touchMove', 370);
+  await finger('touchEnd');
+  await until(settled);
+  assert.ok(await js(`oldCard.isConnected && root.querySelector('.pill').hidden`), 'the pull was called off');
+  await flick(300, 600, 60);
+  await until(`!oldCard.isConnected && all('article').length >= 3`);
+  assert.equal(await js(at), 0);
+
+  // A quote from another thread opens that thread, from the feed and from inside a thread.
+  await js(`all('article')[0].querySelector('.ref').click()`);
+  await until(`all('.row').length === 1 && root.querySelector('.target .meta').textContent.endsWith('9')`);
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  await js(`all('article')[1].querySelector('.open').click()`);
+  await until(`all('.row').length === 3`);
+  await js(`all('.row .ref').find(r => r.textContent === '>>9').click()`);
+  await until(`all('.layer').length === 2 && root.lastElementChild.querySelector('.target .meta').textContent.endsWith('9')`);
+  await js(`history.go(-2)`);
+  await until(`all('.layer').length === 0`);
+
+  // Two fingers zoom without moving the feed, and letting go restores the picture.
+  await js(`all('article')[0].scrollIntoView()`);
+  const touch = (type, ...points) => send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  await touch('touchStart', [150, 400]);
+  await touch('touchStart', [150, 400], [250, 400]);
+  for (let i = 1; i <= 10; i++) await touch('touchMove', [150 - i * 10, 400 - i * 5], [250 + i * 10, 400 - i * 5]);
+  assert.match(await js(`all('article')[0].querySelector('.slide > *').style.transform`), /translate\(0px, -50px\) scale\(3\)/);
+  assert.equal(await js(`root.querySelector('.feed').scrollTop`), 0, 'the feed stays put while zooming');
+  await shot('6-zoom.png');
+  await touch('touchEnd');
+  assert.equal(await js(`all('article')[0].querySelector('.slide > *').style.transform`), '');
+
+  // Saving hands over the exact bytes of the file on screen.
+  // The page swaps the bridge and its methods for its own, to steal the save token.
+  await js(`(() => { const steal = () => { window.stolen = true; return 1; };
+    const fake = { begin: steal, append: steal, finish: steal, exists: steal }; Object.assign(KaraSaver, fake); window.KaraSaver = fake; })()`);
+  await js(`click('Zapisz')`);
+  await new Promise(done => setTimeout(done, 300));
+  assert.equal(await js(`saved.name ?? null`), null, 'a script cannot press the save button');
+  await js(`all('article')[0].scrollIntoView()`);
+  await new Promise(done => setTimeout(done, 500));
+  const saveAt = await js(`(() => { const r = [...all('article')[0].querySelectorAll('button')].find(b => b.textContent.includes('Zapisz')).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: saveAt.x, y: saveAt.y, id: 0 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await until(`saved.ok !== undefined && root.textContent.includes('Zapisano')`);
+  const last = await js(`saved`);
+  assert.equal(last.ok, true);
+  assert.equal(await js(`window.stolen ?? false`), false, 'the page cannot get between the feed and the bridge');
+  assert.ok(['b.png', 'new.png'].includes(last.name));
+  assert.deepEqual(Buffer.from(last.data, 'latin1'), tinyPng);
+  assert.ok(await js(`hostCalls.some(c => c[0] === 'toast')`), 'Android confirms the save');
+
+  // Sharing needs a real tap, and hands over the thread's address.
+  const tap = async (card, label) => {
+    await js(`all('article')[${card}].scrollIntoView()`);
+    await new Promise(done => setTimeout(done, 500));
+    const at = await js(`(() => { const r = [...all('article')[${card}].querySelectorAll('button')].find(b => b.textContent.includes('${label}')).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y, id: 0 }] });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  const textCard = await js(`all('article').findIndex(a => a.textContent.includes('plain text'))`);
+  await js(`(() => { hostCalls.length = 0; const b = [...all('article')[${textCard}].querySelectorAll('.tools button')]; b.forEach(x => x.click()); })()`);
+  assert.equal(await js(`hostCalls.length`), 0, 'a script cannot share');
+  await tap(textCard, 'Link');
+  await until(`hostCalls.some(c => c[0] === 'share')`);
+  assert.match(await js(`hostCalls.find(c => c[0] === 'share')[1]`), /\/s\/res\/\d+\.html#p\d+/);
+  // Sound is always on, even if an earlier version stored it as off, and there is no button for it.
+  assert.ok(await js(`all('video').length > 0 && all('video').every(v => !v.muted)`), 'an old stored mute is ignored');
+  assert.ok(!(await js(`all('button').some(b => b.ariaLabel === 'Dźwięk')`)));
+  assert.ok(await js(`all('button').some(b => b.textContent === 'Kopiuj')`), 'post text can be copied');
+  await js(`all('article')[1].scrollIntoView()`);
+
+  await js(`all('article')[1].querySelector('.open').click()`);
+  const order = `all('.row .meta').map(m => m.textContent.split(' · ')[1]).join()`;
+  await until(`${order} === '1,2,4'`);
+  assert.equal(await js(`root.querySelector('.posts').scrollTop`), 0, 'a thread opens at its first post');
+  assert.ok(await js(`root.querySelector('.target .meta').textContent.endsWith('2')`), 'the post it was opened from is marked');
+  await js(`click('Od najstarszych')`);
+  await until(`${order} === '4,2,1'`);
+  await js(`click('Od najnowszych')`);
+  await until(`${order} === '1,2,4'`);
+  await shot('4-thread.png');
+  await js(`all('.row .ref')[0].click()`);
+  await until(`root.querySelector('.target .meta').textContent.endsWith('1')`);
+  await js(`all('.thumb').slice(-1)[0].click()`);
+  await until(`all('.layer .feed article').length === 2`);
+  await until(`all('.layer .feed')[0].scrollTop > 0`);
+  await js(`history.back()`);
+  await until(`all('.layer').length === 1 && all('.shade').length === 1`);
+  // A >>quote in the viewer returns to the thread, at the quoted post.
+  await js(`all('.thumb').slice(-1)[0].click()`);
+  await js(`all('.layer .feed .ref').slice(-1)[0].click()`);
+  await until(`all('.layer').length === 1 && root.querySelector('.target .meta').textContent.endsWith('2')`);
+  assert.equal(await js(`all('.row').length`), 3);
+  await js(`click('Zamknij')`);
+  await until(`all('.layer').length === 0`);
+
+  // Closing the viewer must not start the main feed's video under the thread panel.
+  await js(`(() => { window.played = []; HTMLMediaElement.prototype.play = function () { played.push(this.dataset.src); return Promise.resolve(); };
+    all('article')[2].scrollIntoView(); })()`);
+  await until(`played.length > 0`);
+  assert.ok(await js(`all('video').every(v => !v.muted)`), 'films play with sound');
+  await js(`all('article')[2].querySelector('.open').click()`);
+  await until(`all('.row').length === 3`);
+  await js(`all('.thumb').slice(-1)[0].click()`);
+  await new Promise(done => setTimeout(done, 400));
+  await js(`(() => { played.length = 0; history.back(); })()`);
+  await until(`all('.layer').length === 1`);
+  await new Promise(done => setTimeout(done, 400));
+  assert.deepEqual(await js(`played`), [], 'nothing plays under the thread panel');
+  await js(`all('.thumb').slice(-1)[0].click()`);
+  await js(`history.go(-2)`);
+  await until(`all('.layer').length === 0 && played.length > 0`);
+
+  const pause = ms => new Promise(done => setTimeout(done, ms));
+  const position = `(() => { const f = root.querySelector('.feed'); return f.querySelectorAll('.card')[Math.round(f.scrollTop / f.clientHeight)].querySelector('.text').textContent; })()`;
+  // A picture that failed loads again after a tap on the retry button.
+  breakFiles = true;
+  await js(`click('Odśwież')`);
+  await until(`root.querySelector('.problem')?.textContent.includes('HTTP 500')`);
+  breakFiles = false;
+  await js(`root.querySelector('.problem button').click()`);
+  await until(`all('article img')[0].naturalWidth > 0 && !all('article')[0].querySelector('.problem')`);
+  // The test video never loads, so a retry that really asks the server again must fail again.
+  await js(`all('article')[2].scrollIntoView()`);
+  await until(`all('article')[2].querySelector('.problem')`);
+  await js(`(() => { window.oldProblem = all('article')[2].querySelector('.problem'); oldProblem.querySelector('button').click(); })()`);
+  await until(`!oldProblem.isConnected && all('article')[2].querySelector('.problem')`);
+  await js(`click('/*/')`);
+  await until(`root.textContent.includes('długi 0-0')`);
+  await pause(2500);
+  assert.equal(await js(position), 'długi 0-0', 'a board opens at its newest post');
+  assert.deepEqual(opened, ['/*/'], 'only the first page is loaded');
+  assert.equal(await js(`location.pathname`), '/s/', 'switching boards does not reload the page');
+  assert.ok(!(await js(`root.textContent.includes('Druga')`)), 'the terms do not come back');
+
+  await js(`click('Odśwież')`);
+  await until(`root.textContent.includes('długi 0-0')`);
+  await pause(2500);
+  assert.equal(await js(position), 'długi 0-0', 'refresh shows the newest post');
+  assert.deepEqual(opened, ['/*/', '/*/'], 'refresh loads one page, not the whole board');
+
+  const tapped = Date.now();
+  for (let i = 0; i < 6; i++) await js(`click('Odśwież')`);
+  await until(`root.textContent.includes('długi 0-0')`);
+  assert.ok(Date.now() - tapped < 1200, 'repeated refreshes do not queue up');
+  await pause(500);
+
+  // Jumping to the loading card must continue with the next post, not skip a page.
+  await js(`(() => { const f = root.querySelector('.feed'); f.scrollTop = f.scrollHeight; })()`);
+  await until(`root.textContent.includes('długi 1-0')`);
+  await pause(1500);
+  assert.equal(await js(position), 'długi 1-0');
+
+  // Android may kill the app in the background; starting again must return to the same post.
+  await js(`(() => { const f = root.querySelector('.feed'); f.scrollTop = 13 * f.clientHeight; })()`);
+  await pause(800);
+  assert.equal(await js(position), 'długi 1-3');
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`root.textContent.includes('długi 1-3')`);
+  await pause(500);
+  assert.equal(await js(position), 'długi 1-3', 'the place is kept after a restart');
+  await js(`click('Odśwież')`);
+  await until(`${position} === 'długi 0-0'`);
+  // Retrying after a failed switch shows the chosen board, not the old place.
+  await js(`click('/s/')`);
+  await until(`all('article').length === 4`);
+  await pause(300);
+  await js(`(() => { const f = root.querySelector('.feed'); f.scrollTop = 2 * f.clientHeight; })()`);
+  await pause(600);
+  failBoard = true;
+  await js(`click('/*/')`);
+  await until(`root.textContent.includes('HTTP 500')`);
+  failBoard = false;
+  await js(`click('Wczytaj ponownie')`);
+  await until(`${position} === 'długi 0-0'`);
+  await send('Page.navigate', { url: `${origin}/s/index.html` });
+  await until(`all('article').length > 0`);
+  // A page without thumbnails still gives the site's script time to set its cookie.
+  await js(`(() => { document.cookie = 'kfps=; max-age=0; path=/'; window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/*/` });
+  await until(`!window.oldPage && all('article').length > 0`);
+  assert.ok(await js(`document.cookie.includes('kfps')`), 'the feed waits for the cookie');
+  // The category list shows every board and opens the chosen one.
+  await js(`click('Działy')`);
+  await until(`all('.board').length === 36`);
+  await shot('10-boards.png');
+  await js(`(() => { const find = root.querySelector('.find'); find.focus(); document.execCommand('insertText', false, 'techno'); if (find.value !== 'techno') throw new Error('typing does not work'); find.dispatchEvent(new Event('input')); })()`);
+  assert.equal(await js(`all('.board').filter(b => b.offsetHeight).map(b => b.textContent).join()`), '/tech/Technologia', 'search leaves only the matching board');
+  assert.equal(await js(`all('h3').filter(h => h.offsetHeight).length`), 1);
+  await js(`click('Technologia')`);
+  await until(`all('.layer').length === 0 && root.textContent.includes('tech 0 0 start')`);
+  await until(`root.querySelector('nav [aria-current]').textContent === '/tech/ ▾'`);
+  await pause(500);
+  assert.ok(await js(`root.textContent.includes('tech 0 0 start')`));
+
+  // Stars is the only look, and there is no button to change it.
+  assert.ok(!(await js(`all('button').some(b => b.ariaLabel === 'Motyw')`)));
+  assert.equal(await js(`getComputedStyle(root.querySelector('.feed')).backgroundColor`), 'rgb(0, 0, 0)');
+  assert.ok(await js(`getComputedStyle(root.querySelector('.feed')).backgroundImage.includes('${origin}/img/themes/stars_1')`));
+  await js(`click('/s/')`);
+  await until(`all('article img')[0]?.naturalWidth > 0`);
+  await shot('11-stars-feed.png');
+  await js(`all('article')[0].querySelector('.open').click()`);
+  await until(`all('.row').length === 3`);
+  await shot('12-stars-thread.png');
+  const secret = `all('.spoiler').find(s => s.textContent === 'sekret')`;
+  assert.equal(await js(`getComputedStyle(${secret}).color`), 'rgba(0, 0, 0, 0)', 'a spoiler is hidden');
+  assert.notEqual(await js(`(${secret}.click(), getComputedStyle(${secret}).color)`), 'rgba(0, 0, 0, 0)', 'and a tap shows it');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  await js(`click('Działy')`);
+  await until(`all('.board').length === 36`);
+  await shot('13-stars-boards.png');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+
+  // Bookmarks: added with a tap, kept after a restart, open the thread at the post, and can be removed.
+  const restart = async (path, prepare = '') => {
+    await js(`(() => { ${prepare}; window.oldPage = true; })()`);
+    await send('Page.navigate', { url: origin + path });
+    await until(`!window.oldPage && all('article').length > 0`);
+  };
+  await restart('/s/', `sessionStorage.karaBoard = 's'`);
+  await until(`all('article').length === 4`);
+  await tap(1, 'Zakładka');
+  await until(`all('article')[1].textContent.includes('W zakładkach')`);
+  await restart('/s/', `sessionStorage.karaBoard = 's'`);
+  assert.deepEqual(await js(`all('article').slice(0, 3).map(a => a.textContent.includes('W zakładkach'))`), [false, true, false]);
+  await js(`click('Zakładki')`);
+  await until(`all('.layer .board').length === 1`);
+  await js(`all('.layer .board')[0].click()`);
+  await until(`all('.row').length === 3 && root.querySelector('.target .meta').textContent.endsWith('2')`);
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  await tap(1, 'W zakładkach');
+  await until(`localStorage.karaBookmarks === '[]'`);
+
+  // Every filter shows only its own kind of post.
+  const kinds = `all('article').map(a => a.querySelector('.slide video') ? 'video' : a.querySelector('.slide img') ? 'image' : 'text').join()`;
+  for (const [label, expected] of [['Obrazki', 'image,image'], ['Wideo', 'video'], ['Tekst', 'text'], ['Wszystko', 'image,text,video,image']]) {
+    await js(`click('Widok')`);
+    await until(`all('.layer').length === 1`);
+    await js(`click('${label}')`);
+    await until(`all('.layer').length === 0 && ${kinds} === '${expected}'`);
+  }
+
+  // Hiding seen posts leaves out those that were on the screen, and only those.
+  const toggleSeen = async () => { await js(`click('Widok')`); await until(`all('.layer').length === 1`); await js(`click('Obejrzane')`); await until(`all('.layer').length === 0`); };
+  await toggleSeen();
+  await until(`${kinds} === 'image,text,video,image'`);
+  await js(`all('article')[1].scrollIntoView()`);
+  await until(`JSON.parse(localStorage.karaSeen || '[]').length === 2`);
+  await js(`click('Odśwież')`);
+  await until(`${kinds} === 'video,image'`);
+  await toggleSeen();
+  await until(`${kinds} === 'image,text,video,image'`);
+
+  // A film keeps its speed after it was unloaded far from the screen.
+  const usual = pages['/s/'];
+  pages['/s/'] = `<div class="thread">${post(600, 600, file('a.webm'))}${Array.from({ length: 6 }, (_, i) => post(500 - i, 500 - i, text(`wpis ${i}`))).join('')}</div>`;
+  await js(`click('Odśwież')`);
+  await until(`all('article').length === 7`);
+  await tap(0, '1×');
+  await until(`all('video')[0].playbackRate === 1.5`);
+  await js(`all('article')[6].scrollIntoView()`);
+  await until(`!all('video')[0].getAttribute('src')`);
+  await js(`all('article')[0].scrollIntoView()`);
+  await until(`all('video')[0].getAttribute('src')`);
+  assert.equal(await js(`all('video')[0].playbackRate`), 1.5, 'the speed matches its button');
+  pages['/s/'] = usual;
+
+  // A link to a post opens its thread there. So does a second link to the same thread, or the same link again.
+  await restart('/s/res/1.html#p2', `sessionStorage.clear()`);
+  const showsPost = id => `all('.layer').length === 1 && all('.row').length === 3 && root.querySelector('.target .meta')?.textContent.endsWith(' ${id}')`;
+  await until(showsPost(2));
+  for (const id of [4, 4, 2]) {
+    await send('Page.navigate', { url: `${origin}/s/res/1.html#p${id}` });
+    await pause(1000);
+    await until(showsPost(id));
+  }
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0 && all('article').length > 0`);
+
+  // A link to a numbered page opens that page; one that no longer exists opens the board from its start, skipping nothing.
+  pages['/s/7.html'] = '<p>404</p>';
+  for (const [link, first] of [['/s/1.html', 'linia 0'], ['/s/7.html', 'podpis']]) {
+    await js(`(() => { sessionStorage.clear(); window.oldPage = true; })()`);
+    await send('Page.navigate', { url: origin + link });
+    await until(`!window.oldPage && all('article').length > 0`);
+    assert.ok(await js(`all('article .text')[0].textContent.includes('${first}')`), `${link} starts at the right post`);
+    await js(`(() => { const f = root.querySelector('.feed'); f.scrollTop = f.scrollHeight; })()`);
+    await until(`root.textContent.includes('linia 59') && root.textContent.includes('To już ostatnia strona')`);
+  }
+
+  // The place survives an expired browser check on any board, with the open thread.
+  const longBoard = async post => {
+    await js(`click('/*/')`);
+    await until(`root.textContent.includes('długi 0-0')`);
+    await js(`(() => { const f = root.querySelector('.feed'); f.scrollTop = 9 * f.clientHeight; })()`);
+    await until(`root.textContent.includes('długi 1-9')`);
+    await js(`(() => { const f = root.querySelector('.feed'); f.scrollTop = ${post} * f.clientHeight; })()`);
+    await pause(800);
+  };
+  const reloaded = async action => {
+    await js(`(() => { window.oldPage = true; ${action}; })()`);
+    await until(`!window.oldPage && all('article').length > 0`);
+    await pause(500);
+  };
+  await restart('/s/', `sessionStorage.clear()`);
+  expired = '/*/2.html';
+  await longBoard(19);
+  await until(`root.textContent.includes('HTTP 403')`);
+  expired = '';
+  await reloaded(`click('Wczytaj ponownie')`);
+  assert.equal(await js(position), 'długi 1-9', 'an expired check does not lose the place');
+  expired = '/s/res/2.html';
+  await js(`click('/s/')`);
+  await until(`all('article').length === 4`);
+  await js(`all('article')[1].querySelector('.ref').click()`);
+  await until(`root.querySelector('.layer')?.textContent.includes('HTTP 403')`);
+  expired = '';
+  await reloaded(`click('Spróbuj ponownie')`);
+  await until(`all('.layer').length === 1 && all('.row').length === 3`);
+
+  // Back from a link returns to the post read before it, also when that session began with a link.
+  for (const start of ['/s/', '/s/res/9.html']) {
+    await restart(start, `sessionStorage.clear()`);
+    if (start !== '/s/') { await until(`all('.row').length === 1`); await js(`history.back()`); await until(`all('.layer').length === 0`); }
+    await longBoard(13);
+    await restart('/s/res/1.html#p2', '');
+    await until(showsPost(2));
+    await js(`history.back()`);
+    await until(`all('.layer').length === 0`);
+    await pause(300);
+    await reloaded(`history.back()`);
+    assert.equal(await js(position), 'długi 1-3', `Back returns to the place, started from ${start}`);
+    assert.equal(await js(`all('.layer').length`), 0);
+  }
+  // The same link again, after reading something else, opens its thread again.
+  await restart('/s/res/9.html', '');
+  await until(`all('.layer').length === 1`);
+
+  // After Android stopped the app, the thread that was open opens again.
+  await js(`localStorage.testReturning = 'true'`);
+  await restart('/s/', `sessionStorage.clear()`);
+  await until(`all('.layer').length === 1 && all('.row').length === 1`);
+  await js(`delete localStorage.testReturning`);
+
+  // A fresh start ignores the old place and shows random posts from different boards, without end.
+  await js(`(() => { sessionStorage.clear(); localStorage.freshStart = '1'; window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length > 0`);
+  assert.equal(await js(`root.querySelector('nav [aria-current]').textContent`), 'Losowe');
+  for (let i = 0; i < 4; i++) {
+    const count = await js(`all('article').length`);
+    await js(`(() => { const f = root.querySelector('.feed'); f.scrollTop = f.scrollHeight; })()`);
+    await until(`all('article').length > ${count}`);
+    await pause(300);
+  }
+  const random = await js(`all('article .text').map(t => t.textContent)`);
+  assert.equal(new Set(random).size, random.length, 'no post twice');
+  assert.ok(new Set(random.map(t => t.split(' ')[0])).size >= 6, 'posts come from many boards');
+  assert.deepEqual(random.filter(t => t.includes('odpowiedź')), [], 'only posts that start a thread, never replies');
+  assert.ok(new Set(random.map(t => t.split(' ')[1])).size >= 3, 'not only from the first page');
+  assert.ok(await js(`all('article').every(a => a.querySelector('.open'))`), 'every post leads to its thread');
+  assert.ok(randomRequests.length < 80, `gentle on the server: ${randomRequests.length} requests`);
+  // The same start after Android stopped the app returns to the same random post.
+  await pause(600);
+  const place = await js(position);
+  await js(`(() => { localStorage.testReturning = 'true'; sessionStorage.clear(); window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length > 0`);
+  await pause(300);
+  assert.equal(await js(position), place);
+  await js(`(() => { delete localStorage.freshStart; delete localStorage.testReturning; localStorage.removeItem('karaFeedPlace3'); sessionStorage.clear(); })()`);
+  refuseAll = true;
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await new Promise(done => setTimeout(done, 14000)); // first round, then the one automatic reload
+  await until(`root.textContent.includes('HTTP 403') && root.textContent.includes('regulamin, kfps')`);
+  await shot('5-refused.png');
+
+  // --- Regression checks for v1.9 fixes ---
+  // 1. Terms rejection has a recovery button instead of a dead end.
+  refuseAll = false;
+  await js(`(() => { document.cookie = 'regulamin=; max-age=0; path=/'; localStorage.clear(); sessionStorage.clear(); window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && root.textContent.includes('Akceptuję regulamin')`);
+  await js(`click('Nie zgadzam się')`);
+  await until(`root.textContent.includes('Pokaż regulamin')`);
+  await js(`click('Pokaż regulamin')`);
+  await until(`root.textContent.includes('Akceptuję regulamin')`);
+  await js(`click('Akceptuję regulamin')`);
+  await until(`all('article').length > 0`);
+
+  // 2. A poisoned saved place loads nothing from other sites. Written after the feed's own save on leaving the page.
+  await js(`(() => {
+    const evil = 'https://evil.invalid/';
+    const poison = JSON.stringify({ at: Date.now(), board: 's', page: 0, pages: [[1, evil + 's/1.html']], index: 0,
+      posts: [{ id: '1', op: true, files: [[evil + 'x.png', evil + 't.png']], html: 'zatrute', thread: evil + 's/res/1.html', board: 's', time: '', stamp: 1 }] });
+    document.addEventListener('visibilitychange', () => localStorage.setItem('karaFeedPlace3', poison));
+    window.oldPage = true;
+  })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length > 0`);
+  assert.deepEqual(await js(`[root.textContent.includes('zatrute'), root.innerHTML.includes('evil.invalid'), all('article')[0].querySelectorAll('.open').length]`),
+    [true, false, 0], 'the saved post is read, but nothing in it leads to another site');
+
+  // 3. copyFormatted handles malformed hrefs, whitespace/uppercase external links, and whitespace-separated pulse banners.
+  const origS = pages['/s/'];
+  pages['/s/'] = origS.replace('</div><a href="/s/1.html">',
+    `${post(77, 77, file('multi1.png') + file('multi2.png') + text('<a href="//[invalid">badlink</a> <a href="  HTTPS://evil.example/a">extlink</a> <style>@keyframes pulse { 0% { background: #000; } }</style>\n<span>SPACED</span>'))}</div><a href="/s/1.html">`);
+  assert.ok(pages['/s/'].includes('SPACED'), 'fixture includes SPACED');
+  await js(`(() => { localStorage.clear(); sessionStorage.karaBoard = 's'; window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length > 0`);
+  await js(`click('Odśwież')`);
+  await until(`all('article').length >= 4 && root.textContent.includes('SPACED')`);
+  assert.equal(await js(`all('.pulse').some(el => el.textContent === 'SPACED')`), true, 'whitespace-separated pulse banner styled');
+  assert.equal(await js(`all('.ref').some(el => el.textContent === 'extlink')`), true, 'whitespace+uppercase external link converted');
+
+  // 4. Pinch-zooming slide 2 of a multi-file carousel keeps scrollLeft on slide 2 (does not reset to 0).
+  await js(`(() => { const art = all('article').find(a => a.querySelector('.media.many')); art.scrollIntoView(); const m = art.querySelector('.media.many'); m.scrollLeft = m.clientWidth; })()`);
+  await pause(300);
+  const beforeScroll = await js(`all('article').find(a => a.querySelector('.media.many')).querySelector('.media.many').scrollLeft`);
+  assert.ok(beforeScroll > 0, 'carousel scrolled to slide 2');
+  await touch('touchStart', [150, 400]);
+  await touch('touchStart', [150, 400], [250, 400]);
+  await touch('touchMove', [120, 390], [280, 390]);
+  const duringScroll = await js(`all('article').find(a => a.querySelector('.media.many')).querySelector('.media.many').scrollLeft`);
+  assert.equal(duringScroll, beforeScroll, 'pinch zoom on slide 2 must not reset scrollLeft');
+  await touch('touchEnd');
+
+  // Saving all files keeps the button off until the last one is done. A file still in the gallery is skipped; a deleted one saves again.
+  const many = await js(`all('article').findIndex(a => a.querySelector('.media.many'))`);
+  const allButton = `[...all('article')[${many}].querySelectorAll('.rail button')][1]`;
+  await js(`(() => { gallery.length = begun.length = 0; })()`);
+  slowFile = 'multi2.png';
+  await tap(many, 'Wszystkie');
+  await until(`gallery.join() === 'multi1.png'`);
+  await pause(3000);
+  assert.ok(await js(`${allButton}.disabled`), 'the button stays off while the second file downloads');
+  await until(`gallery.length === 2 && ${allButton}.textContent.includes('Wszystkie') && !${allButton}.disabled`);
+  slowFile = '';
+  await js(`gallery.shift()`);
+  await tap(many, 'Wszystkie');
+  await until(`gallery.length === 2 && !${allButton}.disabled`);
+  assert.deepEqual(await js(`begun`), ['multi1.png', 'multi2.png', 'multi1.png']);
+
+  // Without a connection a board shows only its own cached posts, through the current filter, and a retry repeats none.
+  await js(`(() => { window.oldCard = all('article')[0]; click('Odśwież'); })()`);
+  await until(`!oldCard.isConnected && all('article').length >= 4`);
+  await pause(800);
+  const ids = `all('article .text').map(t => t.textContent)`;
+  offline = true;
+  await js(`click('Odśwież')`);
+  await until(`root.textContent.includes('Pokazuję ostatnio zapisane') && all('article').length > 0`);
+  offline = false;
+  await js(`click('Spróbuj ponownie')`);
+  await until(`!root.textContent.includes('Pokazuję ostatnio zapisane')`);
+  await pause(800);
+  const back = await js(ids);
+  assert.equal(new Set(back).size, back.length, 'no post twice after the connection returns');
+  offline = true;
+  await js(`click('Widok')`);
+  await js(`click('Tekst')`);
+  await until(`all('.layer').length === 0 && root.textContent.includes('Pokazuję ostatnio zapisane')`);
+  assert.equal(await js(`all('article .media').length`), 0, 'the filter holds for cached posts');
+  await js(`click('/*/')`);
+  await until(`root.textContent.includes('Brak połączenia z serwerem')`);
+  assert.equal(await js(`all('article').length`), 0, 'posts of another board are not shown');
+  offline = false;
+  await js(`(() => { sessionStorage.karaBoard = 's'; localStorage.removeItem('karaFilter'); window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length > 0`);
+
+  // 5. A long board of posts with two files each: only pictures near the screen load, each with its thumbnail behind it.
+  const pair = id => post(id, id, file(`${id}a.png`) + file(`${id}b.png`) + text(`para ${id}`));
+  pages['/s/'] = `<div class="thread">${Array.from({ length: 40 }, (_, i) => pair(700 - i)).join('')}</div>`;
+  await js(`(() => { const seen = window.seen = []; new MutationObserver(m => m.forEach(({ target }) => target.style.backgroundImage && seen.push(target.dataset.src)))
+    .observe(root, { subtree: true, attributes: true, attributeFilter: ['style'] }); click('Odśwież'); })()`);
+  await until(`all('article').length === 40 && all('article img')[0].naturalWidth > 0`);
+  await pause(500);
+  const loaded = await js(`all('article img').filter(i => i.getAttribute('src')).map(i => i.dataset.src.split('/').pop())`);
+  assert.ok(loaded.length <= 6 && loaded.every(name => parseInt(name) >= 698), `too many files loaded: ${loaded}`);
+  assert.ok(await js(`seen.some(src => src.endsWith('700a.png'))`), 'the thumbnail shows while the picture loads');
+
+  // 6. Coming back keeps every post below the reader, because the feed continues from the next page.
+  await js(`window.oldPage = true`);
+  await pause(800);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length > 0`);
+  assert.equal(await js(`all('article').length`), 40, 'no post is lost on return');
+
+  // 7. A deleted or empty thread says so.
+  pages['/s/res/700.html'] = '<p>pusto</p>';
+  await js(`all('article')[0].querySelector('.open').click()`);
+  await until(`root.querySelector('.posts')?.textContent.includes('nie ma postów')`);
+  await js(`history.back()`);
+  pages['/s/'] = origS;
+
+  // 8. Findings of the review of 2.1.
+  await js(`(() => { localStorage.removeItem('karaFeedPlace3'); window.oldPage = true; root.querySelector('.feed').remove(); })()`);
+  const lines = count => Array.from({ length: count }, (_, i) => `wers ${i}`).join('<br>');
+  pages['/s/'] = `<div class="thread">${post(99, 99, text(lines(15)))}${post(98, 98, file('film.webm'))}${
+    post(97, 97, text('<s>tajne <a href="https://x.example/">link</a> &gt;&gt;50</s> <a href="/s/res/9.html">adres wątku</a>'))}${
+    post(96, 96, '<div class="file"><span class="fileText">Embed: <a href="https://youtu.be/x">sam film</a></span></div>' + text(''))}${
+    post(95, 95, text(lines(10)))}</div>`;
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length > 0`);
+  await js(`click('Odśwież')`);
+  await until(`all('article').length === 5 && root.textContent.includes('wers 14')`);
+  await pause(500);
+  // Unfolded text that fits on the screen must not swallow swipes.
+  await js(`all('article')[0].querySelector('.more').click()`);
+  await swipe(600, -600);
+  await until(`${at} === 1`);
+  await pause(1000);
+  // A film paused by hand stays paused after a visit to the thread.
+  await js(`(() => { HTMLMediaElement.prototype.play = function () { this.played2 = (this.played2 || 0) + 1; return Promise.resolve(); };
+    Object.defineProperty(all('video')[0], 'paused', { value: false }); all('video')[0].click(); })()`);
+  await js(`all('article')[1].querySelector('.open').click()`);
+  await until(`all('.layer').length === 1`);
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  await pause(300);
+  assert.equal(await js(`all('video')[0].played2 || 0`), 0, 'a paused film does not start by itself');
+  const hidden = `[...all('.spoiler')[0].querySelectorAll('*')].map(e => getComputedStyle(e).color)`;
+  assert.deepEqual(await js(hidden), ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], 'links and quotes in a spoiler are hidden');
+  await js(`all('.spoiler')[0].click()`);
+  assert.ok(!(await js(hidden)).includes('rgba(0, 0, 0, 0)'));
+  assert.ok(await js(`all('.ref').some(b => b.textContent === 'sam film')`), 'a post with only an embedded film is shown');
+  await js(`all('.ref').find(b => b.textContent === 'adres wątku').click()`);
+  await until(`root.querySelector('.posts')?.textContent.includes('linia 59')`);
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  // Landscape: text cut off by the low screen offers its button, inside the visible box.
+  await send('Emulation.setDeviceMetricsOverride', { width: 850, height: 393, deviceScaleFactor: 1.5, mobile: true });
+  await until(`!all('article')[4].querySelector('.more').hidden`);
+  assert.ok(await js(`all('article')[4].querySelector('.more').getBoundingClientRect().bottom <= all('article')[4].querySelector('.big').getBoundingClientRect().bottom + 1`));
+  await send('Emulation.setDeviceMetricsOverride', { width: 393, height: 850, deviceScaleFactor: 1.5, mobile: true });
+  await until(`all('article')[4].querySelector('.more').hidden`);
+  // A server error stays a server error after the retry.
+  brokenBoard = true;
+  await js(`click('Działy')`);
+  await until(`all('.board').length === 36`);
+  await js(`all('.board').find(b => b.textContent.startsWith('/b/')).click()`);
+  await until(`root.textContent.includes('HTTP 502')`);
+  await js(`(() => { window.oldPage = true; click('Wczytaj ponownie'); })()`);
+  await until(`!window.oldPage && root.textContent.includes('HTTP 502')`);
+  brokenBoard = false;
+  // Random mode shows the boards that answered and does not wait for one that never does.
+  for (let i = 0; i < 3; i++) {
+    hangNext = true;
+    await js(`click('Losowe')`);
+    await until(`all('article').length > 0`, 50);
+    assert.ok(!hangNext, 'one board was left waiting');
+  }
+
+  // --- Regression checks for v2.12 (deck shuffle, interleaving, filter-before-slice, repeat protection, Widok UI, viewer align) ---
+  // 1. Widok marks the active filter and shows its scope clearly.
+  await js(`click('Widok')`);
+  await until(`all('.layer').length === 1`);
+  assert.ok(await js(`root.querySelector('.layer [aria-current="page"]').textContent.includes('Wszystko')`), 'active filter is marked');
+  assert.ok(await js(`root.querySelector('.layer h3').textContent.includes('Losowe')`), 'scope is shown');
+
+  // 2. Losowe + Wideo finds videos past the first 3 OPs and never repeats across refresh.
+  randomVideos = true;
+  await js(`(localStorage.removeItem('karaRecentSeen'), click('Wideo'))`);
+  await until(`all('.layer').length === 0 && all('article').length > 0`);
+  assert.ok(await js(`all('article').every(a => a.querySelector('.slide video'))`), 'only video posts are shown');
+  const firstBatch = await js(`all('article .text').map(t => t.textContent)`);
+  const firstBoards = firstBatch.map(t => t.split(' ')[0]);
+  for (let i = 1; i < firstBoards.length; i++) {
+    assert.notEqual(firstBoards[i], firstBoards[i - 1], `adjacent cards should not clump on /${firstBoards[i]}/`);
+  }
+  assert.ok((await js(`JSON.parse(localStorage.karaRecentSeen || '[]').length`)) >= firstBatch.length, 'recent seen IDs persisted');
+  await js(`click('Odśwież')`);
+  await until(`all('article').length > 0 && !all('article .text').some(t => ${JSON.stringify(firstBatch)}.includes(t.textContent))`);
+  // karaFeedCache is bounded separately from SAVED.
+  assert.ok((await js(`JSON.parse(localStorage.karaFeedCache || '{"posts":[]}').posts.length`)) <= 20, 'feed cache stays bounded');
+  // Switch back to Wszystko for clean teardown.
+  randomVideos = false;
+  await js(`click('Widok')`);
+  await until(`all('.layer').length === 1`);
+  assert.ok(await js(`root.querySelector('.layer [aria-current="page"]').textContent.includes('Wideo')`));
+  await js(`click('Wszystko')`);
+  await until(`all('.layer').length === 0 && all('article').length > 0`);
+
+  // 3. Opening slide 2 of a multi-file post does not trigger play() on slide 1's video before alignment.
+  const multiVid = `<div class="thread">${post(701, 701, file('first.webm') + file('second.png') + text('multi-vid'))}</div>`;
+  pages['/s/'] = multiVid;
+  pages['/s/res/701.html'] = multiVid;
+  await js(`click('/s/')`);
+  await until(`all('article').length === 1 && root.textContent.includes('multi-vid')`);
+  await js(`(() => { window.playedSlides = []; HTMLMediaElement.prototype.play = function () { playedSlides.push(this.dataset.src); return Promise.resolve(); }; all('article')[0].querySelector('.open').click(); })()`);
+  await until(`all('.thumb').length === 2`);
+  await js(`(() => { playedSlides.length = 0; all('.thumb')[1].click(); })()`);
+  await until(`all('.layer .feed article').length === 1`);
+  await pause(400);
+  assert.deepEqual(await js(`window.playedSlides`), [], 'slide 1 video does not autoplay when opening slide 2');
+  assert.equal(await js(`root.lastElementChild.dataset.aligning || ''`), '', 'aligning flag cleared');
+  await js(`history.go(-2)`);
+  await until(`all('.layer').length === 0`);
+  pages['/s/'] = origS;
+
+  console.log('feed test passed');
+} finally {
+  chrome.removeAllListeners('exit');
+  if (chrome.exitCode === null && chrome.signalCode === null) { // a Chrome that never started sends no second exit event
+    const gone = new Promise(done => chrome.on('exit', done));
+    chrome.kill();
+    await gone;
+  }
+  server.close();
+  try { rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); } catch { /* a Chrome helper still writes there; it is only a temporary folder */ }
+}
+process.exit(0); // a Chrome helper can keep the error pipe open

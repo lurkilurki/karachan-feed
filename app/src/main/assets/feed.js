@@ -1,0 +1,1948 @@
+// Injected into karachan.org board pages: replaces the page with a full-screen vertical feed.
+(() => {
+  // Top frame only: a page can tamper with a frame of its own before this runs there.
+  if (window.top !== window) return;
+  // Snapshot built-ins and bridges before the page's scripts can replace them (MainActivity.kt runs this at document start).
+  const _fetch = window.fetch.bind(window);
+  const _URL = window.URL;
+  const _decode = decodeURIComponent;
+  const _btoa = window.btoa.bind(window);
+  const _fromCharCode = String.fromCharCode;
+  const _DOMParser = window.DOMParser;
+  const _AbortController = window.AbortController;
+  const bridge = window.KaraSaver;
+  const _saver = bridge && {
+    begin: bridge.begin.bind(bridge), append: bridge.append.bind(bridge), finish: bridge.finish.bind(bridge),
+    exists: bridge.exists.bind(bridge),
+  };
+  const hostBridge = window.KaraHost;
+  const _host = hostBridge && {
+    toast: hostBridge.toast.bind(hostBridge),
+    haptic: hostBridge.haptic.bind(hostBridge),
+    copy: typeof hostBridge.copy === 'function' ? hostBridge.copy.bind(hostBridge) : null,
+    share: hostBridge.share.bind(hostBridge),
+    openLinkSettings: hostBridge.openLinkSettings.bind(hostBridge),
+  };
+
+  const SAVE_TOKEN = '@SAVE_TOKEN@';
+  // Same rule as saving: the token is only real when MainActivity injected this script at document start.
+  const hostReady = Boolean(_host && SAVE_TOKEN && SAVE_TOKEN.indexOf('@') === -1);
+  const EXPECTED_ORIGINS = '@ORIGINS@';
+  // Enforce the expected origins when injected by MainActivity.kt (unreplaced in local tests).
+  if (EXPECTED_ORIGINS !== '@' + 'ORIGINS' + '@' && !EXPECTED_ORIGINS.split(' ').includes(location.origin)) return;
+
+  // Checked against saved /s/ pages from 2026-12-26; adjust here if the site changes its markup.
+  const POST = '.post';
+  const TEXT = '.postMessage';
+  const TIME = '.dateTime';
+  const THREAD = 'a[href*="/res/"]';
+  const MEDIA = /\.(jpe?g|png|gif|webp|avif|bmp|webm|mp4|m4v|mov|ogv)$/i;
+  const VIDEO = /\.(webm|mp4|m4v|mov|ogv)$/i;
+  const ALLOWED_SAVE_TYPE = /^(?:image\/(?!svg)|video\/|application\/octet-stream\b)/i;
+
+  // From the site's own menu, without its search and catalogue pages.
+  const GROUPS = {
+    'Ogólne': { '*': 'Overboard', z: 'Trudne sprawy', id: 'Inteligentne dyskusje', b: 'Random', noc: 'Nocny', fz: 'Friendzone' },
+    'Tematyczne': {
+      $: 'Biznes i pieniądze', c: 'Programowanie / kucowanie', co: 'Komiksy i animacja', a: 'Otaku', edu: 'Nauka i Edukacja',
+      f: 'Film i TV', fa: 'Ubiór i styl', h: 'Hobby', ku: 'Kuchnia', l: 'Lektury', med: 'Zdrowie i uroda', mil: 'Militaria',
+      mu: 'Muzyka', oc: 'Drawings', p: 'Polityka i konflikty międzynarodowe', sp: 'Fitness', tech: 'Technologia', thc: 'Używki',
+      trv: 'Podróże', v8: 'Motoryzacja', vg: 'Gry', x: 'Paranormalne', og: 'Gry online', r: 'Prośby', wat: 'Elektryka i elektronika',
+    },
+    'Inne': { kara: 'Propozycje', rs: 'Linki' },
+    'Pornografia': { g: 'Gay Bar', s: 'Piękne kobiety' },
+  };
+  const BOARDS = Object.values(GROUPS).flatMap(Object.keys);
+  const RANDOM = 'losowe'; // not a board: random thread-starting posts from every board
+  const canSave = Boolean(_saver && hostReady);
+  let hideSeen = false;
+  let feedFilter = 'all';
+  try { hideSeen = localStorage.karaHideSeen === '1'; } catch { /* storage off */ }
+  try {
+    if (['all', 'image', 'video', 'text'].includes(localStorage.karaFilter)) feedFilter = localStorage.karaFilter;
+  } catch { /* storage off */ }
+
+  // 2.6 kept a list of saved files here, where the site's scripts could read it.
+  try { localStorage.removeItem('karaSavedUrls'); } catch { /* storage off */ }
+
+  const safeDecode = value => {
+    try { return _decode(value); } catch { return value; }
+  };
+  const safeUrl = (value, base = location.href) => {
+    try { return new _URL(value, base); } catch { return null; }
+  };
+  const isHttpUrl = u => Boolean(u && (u.protocol === 'https:' || u.protocol === 'http:'));
+  const isSameOrigin = u => Boolean(u && u.origin === location.origin);
+  const path = url => {
+    const u = safeUrl(url);
+    return u ? safeDecode(u.pathname) : '';
+  };
+  const isBoardName = name => name === RANDOM || BOARDS.includes(name);
+
+  const GUARD = Symbol.for('karaFeedActive');
+  const herePath = path(location.href);
+  const boardFromPath = (herePath.match(/^\/([^/]+)(?:\/|$)/) || [])[1];
+  const pathBoard = BOARDS.includes(boardFromPath) ? boardFromPath : '';
+  const isIndexDoc = /^\/([^/]+)\/?(?:(?:index|0)\.html)?$/.test(herePath);
+  const boardPage = Number((herePath.match(/^\/[^/]+\/(\d+)\.html$/) || [])[1] || 0); // 3 for /b/3.html
+  const deepThreadMatch = herePath.match(/^\/([^/]+)\/res\/(\d+)\.html$/);
+  const deepHash = (location.hash.match(/^#p(\d+)$/) || [])[1] || '';
+  // Launcher always opens /s/, which is only the bootstrap page. Any other board URL is an explicit open.
+  const openedBoard = deepThreadMatch || !isIndexDoc || (pathBoard && pathBoard !== 's') ? pathBoard : '';
+  if (!pathBoard || globalThis[GUARD] || window.__karaFeed) return;
+  globalThis[GUARD] = true;
+  try {
+    Object.defineProperty(window, '__karaFeed', { value: true, writable: false, configurable: false });
+  } catch {
+    window.__karaFeed = true;
+  }
+
+  const scriptErrors = [];
+  const pushError = msg => {
+    if (!msg || scriptErrors.length >= 10) return;
+    scriptErrors.push(String(msg).replace(/https?:\/\/[^\s?#]+\?[^\s#]*/g, '[url]').slice(0, 140));
+  };
+  addEventListener('error', e => e.message && pushError(e.message));
+  addEventListener('unhandledrejection', e => pushError(String(e.reason)));
+
+  const replace = (el, ...nodes) => {
+    el.textContent = '';
+    el.append(...nodes);
+  };
+  const make = (tag, props = {}, ...children) => {
+    const el = Object.assign(document.createElement(tag), props);
+    el.append(...children);
+    return el;
+  };
+  const button = (label, onclick, className = '') => make('button', { onclick, className }, label);
+  const domParser = new _DOMParser();
+
+  // Compatibility helper for older Android WebViews (Chrome < 116 lacks AbortSignal.timeout / AbortSignal.any).
+  function makeTimeoutSignal(ms, parent) {
+    const controller = new _AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('timeout')), ms);
+    const onAbort = () => controller.abort(parent.reason);
+    if (parent) {
+      if (parent.aborted) controller.abort(parent.reason);
+      else parent.addEventListener('abort', onAbort, { once: true });
+    }
+    return {
+      signal: controller.signal,
+      clear: () => {
+        clearTimeout(timer);
+        if (parent) parent.removeEventListener('abort', onAbort);
+      },
+    };
+  }
+
+  // ---------- Reading the site's HTML ----------
+
+  function plainText(el) {
+    const copy = el.cloneNode(true);
+    copy.querySelectorAll('style, script').forEach(hidden => hidden.remove());
+    copy.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+    return copy.textContent.trim();
+  }
+
+  function shuffle(list) {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  }
+
+  function validMediaUrl(value, base) {
+    const u = safeUrl(value, base);
+    if (!isHttpUrl(u) || !isSameOrigin(u) || !MEDIA.test(u.pathname)) return '';
+    return u.href;
+  }
+
+  function validThumbUrl(value, base) {
+    if (!value) return '';
+    const u = safeUrl(value, base);
+    if (!isHttpUrl(u) || !isSameOrigin(u)) return '';
+    return u.href;
+  }
+
+  function findThreadLink(el, pageUrl) {
+    const pickFrom = root => {
+      if (!root) return '';
+      for (const a of root.querySelectorAll(THREAD)) {
+        if (a.closest(TEXT)) continue; // quoted links inside post text may point to other threads
+        const u = safeUrl(a.getAttribute('href'), pageUrl);
+        if (isHttpUrl(u) && isSameOrigin(u) && u.pathname.includes('/res/')) {
+          return u.href.split('#')[0];
+        }
+      }
+      return '';
+    };
+    return pickFrom(el) || pickFrom(el.closest('.thread'));
+  }
+
+  function parsePosts(doc, pageUrl) {
+    const posts = [];
+    for (const el of doc.querySelectorAll(POST)) {
+      const files = new Map();
+      for (const a of el.querySelectorAll('a[href]')) {
+        if (a.closest(TEXT)) continue;
+        const url = validMediaUrl(a.getAttribute('href'), pageUrl);
+        if (!url) continue;
+        const thumb = validThumbUrl(a.querySelector('img')?.getAttribute('src'), pageUrl);
+        files.set(url, files.get(url) || thumb);
+      }
+      const body = el.querySelector(TEXT);
+      const text = body ? plainText(body) : '';
+      // A YouTube film embedded instead of a file: shown as a link, which opens outside the app.
+      const film = [...el.querySelectorAll('.fileText a[href]')].filter(a => {
+        const u = safeUrl(a.getAttribute('href'), pageUrl);
+        return isHttpUrl(u) && !isSameOrigin(u);
+      }).map(a => `▶ ${a.outerHTML}<br>`).join('');
+      if (!text && !files.size && !film) continue;
+      const thread = findThreadLink(el, pageUrl);
+      const threadUrl = thread ? safeUrl(thread, pageUrl) : null;
+      const threadPath = threadUrl ? safeDecode(threadUrl.pathname) : '';
+      const time = el.querySelector(TIME);
+      const id = (el.id || '').replace(/^p/, '');
+      posts.push({
+        id,
+        op: Boolean(id && threadPath && threadPath.endsWith(`/${id}.html`)),
+        files,
+        html: film + (text ? body.innerHTML : ''),
+        thread,
+        board: threadPath ? (threadPath.split('/')[1] || '') : '',
+        time: time?.textContent.trim() || '',
+        stamp: Number(time?.dataset.raw) || 0,
+      });
+    }
+    return posts;
+  }
+
+  async function fetchDoc(url, signal, ms = 30000) {
+    const t = makeTimeoutSignal(ms, signal);
+    try {
+      const response = await _fetch(url, { cache: 'no-cache', signal: t.signal });
+      if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+      return domParser.parseFromString(await response.text(), 'text/html');
+    } finally {
+      t.clear();
+    }
+  }
+
+  // ---------- Screen ----------
+
+  const host = make('div');
+  host.style.cssText = 'position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;background:var(--bg)';
+  // The shadow root keeps the site's CSS out of the app.
+  const root = host.attachShadow({ mode: 'open' });
+  const css = new CSSStyleSheet();
+  css.replaceSync(`
+    * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+    /* Nothing can be selected: Android's copy menu would stay on the screen while the feed scrolls. */
+    :host { color: var(--fg); font: 16px/1.4 sans-serif; -webkit-user-select: none; user-select: none; }
+    /* Colours and picture of the site's own Stars style, /styles/themes/, 2026-12-26. */
+    :host { --bg: #000; --fg: #ccc; --reply: #ccc; --dim: #99aabb; --solid: #000d; --panel: #000c14; --line: #005e7e; --line-style: dotted;
+                    --mark: #03454ea6; --chip: #00151fe6; --green: #88cc44; --ref: #00e7ff; --accent: #005e7e; --on-accent: #fff;
+                    --spoiler-bg: #005e7e; --spoiler-open-bg: #00151f; --card: #0000008c; --card-line: #005e7e;
+                    --art: url(/img/themes/stars_1_79f357b3f7.png) 0 0; }
+    /* Text posts lie straight on the picture, so they get the site's own post box. */
+    .big .caption { padding: 12px; border: 1px var(--line-style, solid) var(--card-line); border-radius: 4px; background: var(--card); }
+    button { min-width: 48px; min-height: 48px; padding: 0 12px; border: 0; background: none; color: inherit; font: 600 16px sans-serif; }
+    .feed, .layer { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: var(--art) var(--bg); }
+    .feed { overflow-y: scroll; overflow-anchor: none; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; }
+    .feed::-webkit-scrollbar, .media::-webkit-scrollbar, nav::-webkit-scrollbar { display: none; }
+    .card { position: relative; height: 100%; overflow: hidden; scroll-snap-align: start; scroll-snap-stop: always; touch-action: pan-x pan-y; }
+    .media { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; overflow: hidden; overflow: clip; }
+    .media.many { overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; }
+    .slide { position: relative; flex: 0 0 100%; width: 100%; height: 100%; scroll-snap-align: start; }
+    .slide > img, .slide > video { display: block; width: 100%; height: 100%; object-fit: contain; background: center / contain no-repeat; }
+    .problem { position: absolute; top: 40%; right: 24px; left: 24px; text-align: center; background: var(--solid); padding: 12px; border-radius: 12px; }
+    .info { position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 84px 20px 16px; pointer-events: none;
+            background: linear-gradient(transparent, var(--solid) 50px); text-shadow: 0 0 4px var(--bg); }
+    .info > * { pointer-events: auto; }
+    .info.is-open { background: linear-gradient(transparent, var(--solid) 40px); }
+    .meta { color: var(--dim); font-size: 13px; }
+    .text { overflow-wrap: anywhere; }
+    .message .text, .text pre, .text code { white-space: pre-wrap; }
+    .text code, .text pre { background: #8883; font-family: monospace; }
+    .spoiler { background: var(--spoiler-bg); color: transparent !important; text-shadow: none; text-decoration: none !important; border-radius: 3px; }
+    /* Links and colours inside stay hidden too, and the first tap uncovers instead of opening one of them. */
+    .spoiler:not(.shown) * { color: transparent !important; background: none !important; text-shadow: none !important; pointer-events: none; }
+    .spoiler.shown { background: var(--spoiler-open-bg); color: var(--fg) !important; }
+    .pulse { animation: pulse 5s infinite alternate; text-shadow: none; padding: 0 4px; border-radius: 3px; }
+    @keyframes pulse {
+      0% { background-color: #EA6045; color: #fff; }
+      25% { background-color: #F8CA4D; color: #111; }
+      50% { background-color: #F5E5C0; color: #111; }
+      75% { background-color: #3F5666; color: #fff; }
+      100% { background-color: #2F3440; color: #fff; }
+    }
+    .zoom > .media { z-index: 1; overflow: hidden; }
+    .zoom > .info, .zoom > .rail { opacity: 0; }
+    .caption .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+    .big .caption .text { -webkit-line-clamp: 12; }
+    .caption.open .text { display: block; }
+    .info .caption.open .text { max-height: 60vh; overflow-y: auto; }
+    .more { min-height: 36px; padding: 0; align-self: flex-start; color: var(--dim); font-size: 14px; }
+    .big { position: absolute; top: 64px; right: 0; bottom: 90px; left: 0; padding: 0 84px 0 20px; display: flex; overflow: hidden; font-size: 22px; }
+    .big.is-open { overflow-y: auto; }
+    /* Folded text also shrinks to a low screen, so that its button stays visible. */
+    .big .caption:not(.open) { display: flex; flex-direction: column; max-height: 100%; }
+    .big .caption:not(.open) .text { min-height: 0; }
+    .big > * { margin: auto 0; width: 100%; }
+    .rail { position: absolute; right: 6px; bottom: 28px; display: flex; flex-direction: column; gap: 10px; }
+    .rail button { width: 68px; min-height: 60px; padding: 4px; border-radius: 14px; background: var(--chip); font-size: 12px; }
+    .rail b { display: block; font-size: 22px; line-height: 1.2; }
+    .green { color: var(--green); }
+    .ref { min-width: 0; min-height: 32px; padding: 8px 2px; color: var(--ref); font: inherit; text-align: left; overflow-wrap: anywhere; display: inline-block; }
+    nav { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: safe center; overflow-x: auto; scrollbar-width: none;
+          color: var(--dim); background: linear-gradient(var(--solid) 70%, transparent); text-shadow: 0 0 4px var(--bg); }
+    nav button { flex-shrink: 0; min-width: 40px; font-size: clamp(13px, 4vw, 17px); padding: 0 clamp(5px, 2vw, 10px); white-space: nowrap; }
+    [aria-current] { color: var(--fg); text-decoration: underline 3px; text-underline-offset: 8px; }
+    .shade { background: #0008; }
+    .sheet { position: absolute; top: 12%; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; border-radius: 18px 18px 0 0; background: var(--panel); color: var(--reply); }
+    .sheet header { display: flex; justify-content: space-between; align-items: center; padding: 4px 4px 4px 16px; border-bottom: 1px var(--line-style, solid) var(--line); }
+    .posts { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+    .row { padding: 12px 16px; border-bottom: 1px var(--line-style, solid) var(--line); content-visibility: auto; contain-intrinsic-size: auto 150px; }
+    .row.target { background: var(--mark); }
+    .posts h3 { padding: 18px 16px 4px; color: var(--dim); font-size: 14px; }
+    .board { display: block; width: 100%; padding: 0 16px; text-align: left; font-weight: 400; }
+    .board[hidden] { display: none; }
+    .board b { display: inline-block; min-width: 64px; }
+    .thumb { position: relative; width: 130px; height: 130px; margin: 8px 8px 0 0; padding: 0; border-radius: 10px; overflow: hidden; background: #8883; }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .thumb span { position: absolute; left: 6px; bottom: 6px; padding: 1px 6px; border-radius: 6px; background: #000a; color: #fff; font-size: 12px; }
+    .dots { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); z-index: 2; padding: 2px 10px; border-radius: 999px;
+            background: var(--chip); color: var(--fg); font: 600 12px sans-serif; pointer-events: none; }
+    .tools { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; }
+    .tools button { min-width: 0; min-height: 36px; padding: 0; color: var(--ref); font-size: 14px; }
+    .find { display: block; width: calc(100% - 32px); margin: 12px 16px 4px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line);
+            border-radius: 12px; background: var(--chip); color: var(--fg); font: 16px sans-serif; }
+    .find { -webkit-user-select: text; user-select: text; }
+    .find::placeholder { color: var(--dim); }
+    .message { position: absolute; top: 0; right: 0; bottom: 0; left: 0; padding: 64px 24px 24px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+    .message > :first-child { margin-top: auto; } .message > :last-child { margin-bottom: auto; }
+    .primary { background: var(--accent); color: var(--on-accent); border-radius: 12px; }
+    .scrub { position: absolute; top: 58px; left: 12px; right: 12px; z-index: 3; display: flex; align-items: center; gap: 8px;
+             padding: 4px 8px; border-radius: 12px; background: var(--chip); }
+    .scrub input { flex: 1; min-width: 0; min-height: 32px; accent-color: var(--ref); }
+    .scrub span, .scrub button { min-width: 0; min-height: 32px; padding: 0; color: var(--fg); font-size: 12px; }
+    .pill { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 8px 14px; pointer-events: none;
+            border-radius: 999px; background: var(--accent); color: var(--on-accent); }
+    .pill[hidden] { display: none; }
+  `);
+  root.adoptedStyleSheets = [css];
+  const mount = () => document.documentElement?.append(host);
+  // At document start the page may not have its <html> yet.
+  if (document.documentElement) mount();
+  else {
+    new MutationObserver((_, observer) => {
+      if (!document.documentElement) return;
+      observer.disconnect();
+      mount();
+    }).observe(document, { childList: true });
+  }
+
+  const message = (text, ...buttons) =>
+    make('div', { className: 'message' }, make('div', { className: 'text' }, text), ...buttons);
+
+  // ---------- Posts ----------
+
+  const isVideoUrl = url => {
+    const u = safeUrl(url);
+    return Boolean(u && VIDEO.test(u.pathname));
+  };
+
+  // Plays what is on screen in the top layer; the thread panel has no videos of its own.
+  function playVisible() {
+    const layers = root.querySelectorAll('.layer');
+    const top = layers[layers.length - 1];
+    if (document.hidden || top?.classList.contains('shade') || top?.dataset.aligning === '1') return;
+    (top || root).querySelector('.feed')?.querySelectorAll('video[data-visible="1"]:not([data-held="1"])').forEach(v => {
+      if (!v.getAttribute('src') && v.dataset.src) v.src = v.dataset.src;
+      v.play().catch(() => {});
+    });
+  }
+  const pauseAll = () => root.querySelectorAll('video').forEach(v => v.pause());
+
+  // Rebuilds a post's formatting from a fixed list of tags and styles, so nothing else in the post reaches the page.
+  const KEEP_TAGS = /^(B|STRONG|I|EM|U|S|DEL|CODE|PRE|SPAN|FONT|SMALL|BIG|SUB|SUP|DIV|P)$/;
+  const DROP_TAGS = /^(STYLE|SCRIPT|TEMPLATE|NOSCRIPT|IFRAME|OBJECT|SVG)$/i;
+  const KEEP_STYLES = ['color', 'background-color', 'font-weight', 'font-style', 'text-decoration', 'text-shadow'];
+  const isPulse = node => node?.nodeName === 'STYLE' && /@keyframes\s+pulse/.test(node.textContent);
+
+  const threadOf = href => {
+    const u = safeUrl(href, location.href);
+    return u && isSameOrigin(u) && u.pathname.includes('/res/') ? u.href.split('#')[0] : '';
+  };
+
+  // threadUrl: where the link around a >>quote leads, which may be another thread.
+  function copyFormatted(from, to, onRef, threadUrl = '') {
+    for (const node of from.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        for (const part of node.data.split(/(>>\d+)/)) {
+          to.append(/^>>\d+$/.test(part) ? button(part, () => onRef(part.slice(2), threadUrl), 'ref') : part);
+        }
+      } else if (node.nodeName === 'BR') {
+        to.append(make('br'));
+      } else if (node.nodeName === 'A') {
+        const rawHref = (node.getAttribute('href') || '').trim();
+        const u = safeUrl(rawHref, location.href);
+        if (isHttpUrl(u) && !isSameOrigin(u) && !/(^|\.)karachan\.org$/i.test(u.hostname)) {
+          // MainActivity opens other sites in the browser, so the feed stays where it is.
+          to.append(button(node.textContent, () => { location.href = u.href; }, 'ref'));
+        } else {
+          const thread = threadOf(rawHref);
+          const id = u && (u.hash.match(/^#[pq]?(\d+)$/) || u.pathname.match(/\/res\/(\d+)/))?.[1];
+          // A pasted address of a thread; >>quotes are turned into buttons by their own text.
+          if (thread && id && node.textContent.trim() && !/>>\d+/.test(node.textContent)) {
+            to.append(button(node.textContent, () => onRef(id, thread), 'ref'));
+          } else copyFormatted(node, to, onRef, thread);
+        }
+      } else if (node.nodeType === Node.ELEMENT_NODE && !DROP_TAGS.test(node.nodeName)) {
+        let target = to;
+        if (KEEP_TAGS.test(node.nodeName)) {
+          target = make(node.nodeName);
+          for (const name of KEEP_STYLES) {
+            const val = node.style.getPropertyValue(name);
+            if (val) target.style.setProperty(name, val);
+          }
+          if (node.nodeName === 'FONT' && node.color) target.color = node.color;
+          if (node.classList.contains('quote')) target.classList.add('green');
+          if (node.nodeName === 'S' || node.classList.contains('spoiler')) { // the site hides <s> until it is touched
+            target.classList.add('spoiler');
+            target.onclick = () => target.classList.toggle('shown');
+          }
+          // The site's animated banner carries its colours in a <style> next to or inside the element.
+          if (/\bpulse\b/.test(node.style.animationName) || isPulse(node.previousElementSibling) || isPulse(node.firstElementChild)) {
+            target.classList.add('pulse');
+          }
+          to.append(target);
+        }
+        copyFormatted(node, target, onRef, threadUrl);
+      }
+    }
+  }
+
+  function postText(post, onRef) {
+    const out = make('div', { className: 'text' });
+    copyFormatted(domParser.parseFromString(post.html, 'text/html').body, out, onRef);
+    return out;
+  }
+
+  // Two fingers zoom and move the picture; letting go puts it back, so one finger always scrolls.
+  function pinchZoom(el, currentSlide) {
+    let from = null;
+    let target = null;
+    let ids = null;
+    const findPair = touches => {
+      if (!ids) return touches.length === 2 ? [touches[0], touches[1]] : null;
+      let a = null;
+      let b = null;
+      for (const t of touches) {
+        if (t.identifier === ids[0]) a = t;
+        else if (t.identifier === ids[1]) b = t;
+      }
+      return a && b ? [a, b] : null;
+    };
+    const read = ([a, b]) => ({
+      x: (a.clientX + b.clientX) / 2,
+      y: (a.clientY + b.clientY) / 2,
+      gap: Math.max(20, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
+    });
+    const reset = () => {
+      if (!from) return;
+      from = null;
+      ids = null;
+      if (target) target.style.transform = '';
+      target = null;
+      el.classList.remove('zoom');
+      if (el.parentElement) el.parentElement.style.overflowY = '';
+    };
+    const options = { passive: false };
+    el.addEventListener('touchstart', event => {
+      if (event.touches.length !== 2 || from) return;
+      const slideEl = currentSlide();
+      const mediaEl = slideEl?.querySelector('img, video');
+      if (!mediaEl) return;
+      if (event.cancelable) event.preventDefault();
+      target = mediaEl;
+      ids = [event.touches[0].identifier, event.touches[1].identifier];
+      from = read([event.touches[0], event.touches[1]]);
+      const box = target.getBoundingClientRect();
+      target.style.transformOrigin = `${from.x - box.left}px ${from.y - box.top}px`;
+      el.classList.add('zoom');
+      if (el.parentElement) el.parentElement.style.overflowY = 'hidden'; // the feed stays put while zooming
+    }, options);
+    el.addEventListener('touchmove', event => {
+      if (!from) return;
+      const pair = findPair(event.touches);
+      if (!pair) return;
+      if (event.cancelable) event.preventDefault();
+      const now = read(pair);
+      const scale = Math.min(8, Math.max(1, now.gap / from.gap));
+      target.style.transform = `translate(${now.x - from.x}px, ${now.y - from.y}px) scale(${scale})`;
+    }, options);
+    const end = event => {
+      if (!from) return;
+      if (!findPair(event.touches)) reset();
+    };
+    el.addEventListener('touchend', end);
+    el.addEventListener('touchcancel', end);
+    return reset;
+  }
+
+  function encodeBase64Chunk(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1024) {
+      bin += _fromCharCode.apply(null, bytes.subarray(i, i + 1024));
+    }
+    return _btoa(bin);
+  }
+
+  // Downloads through the page, which already has access to the files, and hands the bytes to MediaSaver.kt.
+  async function saveFile(url, el) {
+    const label = (icon, text) => {
+      if (el.isConnected) replace(el, make('b', {}, icon), text);
+    };
+    label('⏳', '0%');
+    let id = -1;
+    const stop = new _AbortController();
+    let stalled;
+    const alive = () => {
+      clearTimeout(stalled);
+      stalled = setTimeout(() => stop.abort(), 30000);
+    };
+    try {
+      const targetUrl = safeUrl(url);
+      if (!_saver || !isHttpUrl(targetUrl) || !isSameOrigin(targetUrl)) throw new Error('niedozwolony URL');
+      const filename = safeDecode(targetUrl.pathname).split('/').pop() || '';
+      if (_saver.exists(SAVE_TOKEN, filename)) {
+        label('✅', 'Już jest');
+        try { _host.toast(SAVE_TOKEN, 'Ten plik jest już w galerii'); } catch { /* bridge gone */ }
+        return true;
+      }
+      alive();
+      const response = await _fetch(targetUrl.href, { signal: stop.signal });
+      const contentType = (response.headers.get('content-type') || '').trim();
+      if (!response.ok || (contentType && !ALLOWED_SAVE_TYPE.test(contentType)) || !response.body) {
+        response.body?.cancel().catch(() => {});
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const total = Number(response.headers.get('content-length')) || 0;
+      id = _saver.begin(SAVE_TOKEN, filename);
+      if (id < 0) throw new Error('nie można utworzyć pliku');
+      const reader = response.body.getReader();
+      let done = 0;
+      let sliceStart = performance.now();
+      for (let part = await reader.read(); !part.done; part = await reader.read()) {
+        for (let i = 0; i < part.value.length; i += 65536) {
+          const bytes = part.value.subarray(i, i + 65536);
+          if (!_saver.append(SAVE_TOKEN, id, encodeBase64Chunk(bytes))) throw new Error('błąd zapisu');
+          alive();
+          if (performance.now() - sliceStart > 16) {
+            await new Promise(r => setTimeout(r, 0));
+            sliceStart = performance.now();
+          }
+        }
+        done += part.value.length;
+        alive();
+        label('⏳', total ? `${Math.min(99, Math.floor(done / total * 100))}%` : `${(done / 1048576).toFixed(1)} MB`);
+      }
+      const opened = id;
+      id = -1;
+      if (!_saver.finish(SAVE_TOKEN, opened, true)) throw new Error('błąd zapisu');
+      label('✅', 'Zapisano');
+      buzz();
+      if (hostReady) {
+        try { _host.toast(SAVE_TOKEN, 'Zapisano w galerii'); } catch { /* bridge gone */ }
+      }
+      return true;
+    } catch {
+      stop.abort(); // the rest of the file is not needed
+      if (id >= 0) _saver.finish(SAVE_TOKEN, id, false);
+      label('⚠️', 'Nie zapisano');
+      return false;
+    } finally {
+      clearTimeout(stalled);
+    }
+  }
+
+  // The button stays off until every file is done, so a second tap cannot save them twice.
+  async function saveFiles(urls, el, name) {
+    if (el.disabled) return;
+    el.disabled = true;
+    let failed = 0;
+    for (const url of urls) if (!await saveFile(url, el)) failed++;
+    if (failed && urls.length > 1) replace(el, make('b', {}, '⚠️'), `Błędy: ${failed}`);
+    setTimeout(() => {
+      el.disabled = false;
+      replace(el, make('b', {}, '⬇️'), name);
+    }, 2500);
+  }
+
+  function buzz() {
+    if (!hostReady) return;
+    try { _host.haptic(SAVE_TOKEN); } catch { /* bridge gone */ }
+  }
+
+  function copyText(value) {
+    const clean = String(value || '').replace(/\u0000/g, '').trim().slice(0, 8000);
+    if (!clean) return;
+    if (hostReady && _host.copy) {
+      try { _host.copy(SAVE_TOKEN, clean); buzz(); return; } catch { /* fall through */ }
+    }
+    navigator.clipboard?.writeText(clean).catch(() => {});
+  }
+
+  function shareLink(url) {
+    if (hostReady) {
+      try { _host.share(SAVE_TOKEN, url); buzz(); return; } catch { /* fall through */ }
+    }
+    navigator.clipboard?.writeText(url).catch(() => {});
+  }
+
+  function postUrl(post) {
+    const threadUrl = post?.thread ? safeUrl(post.thread) : null;
+    if (!isHttpUrl(threadUrl) || !isSameOrigin(threadUrl)) return post?.share || '';
+    const base = threadUrl.href.split('#')[0];
+    return post.id ? `${base}#p${post.id}` : base;
+  }
+
+  function slide(url, thumb) {
+    const isVideo = isVideoUrl(url);
+    const el = isVideo
+      ? make('video', { loop: true, playsInline: true, preload: 'metadata' })
+      : make('img', { alt: 'Obraz z posta' });
+    el.dataset.src = url;
+    if (thumb) el.dataset.thumb = thumb;
+    if (isVideo) {
+      if ('disablePictureInPicture' in el) el.disablePictureInPicture = true;
+      el.onclick = () => {
+        el.dataset.held = el.paused ? '' : '1'; // paused by hand: playVisible leaves it alone until it is swiped away
+        if (el.paused) el.play().catch(() => {});
+        else el.pause();
+      };
+    }
+    const box = make('div', { className: 'slide' }, el);
+    if (isVideo) {
+      const clock = seconds => {
+        if (!Number.isFinite(seconds)) return '0:00';
+        const whole = Math.max(0, Math.floor(seconds));
+        return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+      };
+      const range = make('input', { type: 'range', min: '0', max: '1000', value: '0' });
+      const time = make('span', {}, '0:00');
+      const rates = [1, 1.5, 2];
+      const speed = make('button', { type: 'button', textContent: '1×' });
+      speed.onclick = event => {
+        if (!event.isTrusted) return;
+        const next = rates[(rates.indexOf(el.playbackRate) + 1) % rates.length];
+        el.defaultPlaybackRate = el.playbackRate = next; // unloading a film far from the screen resets it to the default
+        speed.textContent = String(next).replace('.', ',') + '×';
+      };
+      range.addEventListener('pointerdown', () => { range.dataset.drag = '1'; });
+      const releaseScrub = () => { delete range.dataset.drag; };
+      range.addEventListener('pointerup', releaseScrub);
+      range.addEventListener('pointercancel', releaseScrub);
+      range.addEventListener('input', () => {
+        if (el.duration) el.currentTime = el.duration * Number(range.value) / 1000;
+      });
+      el.addEventListener('timeupdate', () => {
+        if (range.dataset.drag || !el.duration) return;
+        range.value = String(Math.round(el.currentTime / el.duration * 1000));
+        time.textContent = `${clock(el.currentTime)} / ${clock(el.duration)}`;
+      });
+      box.append(make('div', { className: 'scrub' }, range, time, speed));
+    }
+    let errGen = 0;
+    let errAbort = null;
+    const clearProblem = () => {
+      errGen++;
+      errAbort?.abort();
+      errAbort = null;
+      box.querySelector('.problem')?.remove();
+    };
+    el.dataset.clearProblem = '1';
+    el._clearProblem = clearProblem;
+    if (!isVideo) {
+      el.onload = () => {
+        el.style.backgroundImage = '';
+        clearProblem();
+      };
+    }
+    el.onerror = async () => {
+      const activeSrc = el.getAttribute('src');
+      if (!activeSrc || box.querySelector('.problem')) return;
+      const myGen = ++errGen;
+      errAbort?.abort();
+      const abort = errAbort = new _AbortController();
+      const t = makeTimeoutSignal(10000, abort.signal);
+      let reason = 'plik uszkodzony lub nieobsługiwany format';
+      try {
+        // Probe only the first byte so large broken images are never downloaded twice.
+        const response = await _fetch(url, { cache: 'reload', headers: { Range: 'bytes=0-0' }, signal: t.signal });
+        response.body?.cancel().catch(() => {});
+        const type = (response.headers.get('content-type') || '').toLowerCase();
+        if (!response.ok && response.status !== 206) reason = `HTTP ${response.status}`;
+        else if (type.startsWith('text/')) reason = `HTTP ${response.status} (${type.split(';')[0]})`;
+      } catch {
+        if (abort.signal.aborted && myGen !== errGen) return;
+        reason = 'brak połączenia';
+      } finally {
+        t.clear();
+        if (errAbort === abort) errAbort = null;
+      }
+      if (myGen !== errGen || !el.isConnected || el.getAttribute('src') !== activeSrc || box.querySelector('.problem')) return;
+      const problem = make('div', { className: 'problem' }, `Nie udało się wczytać pliku (${reason}).`,
+        button('Spróbuj ponownie', () => {
+          clearProblem();
+          el.removeAttribute('src');
+          el.src = url;
+          playVisible();
+        }));
+      box.append(problem);
+    };
+    return box;
+  }
+
+  // Long text starts folded and lets swipes through to the feed; a tap unfolds it, and only then does it scroll.
+  function caption(text) {
+    const more = button('Pokaż więcej ▾', () => toggle(), 'more');
+    more.hidden = true; // makeFeed shows it once the text turns out to be cut off
+    const el = make('div', { className: 'caption' }, text, more);
+    const toggle = () => {
+      text.scrollTop = 0;
+      const open = el.classList.toggle('open');
+      el.parentElement?.classList.toggle('is-open', open);
+      more.textContent = open ? 'Zwiń ▴' : 'Pokaż więcej ▾';
+    };
+    text.onclick = event => { if (!more.hidden && !event.target.closest('.ref, .spoiler')) toggle(); };
+    return el;
+  }
+
+  function loadBooks() {
+    try {
+      const list = JSON.parse(localStorage.getItem('karaBookmarks'));
+      return Array.isArray(list) ? list.filter(b => b && typeof b.thread === 'string' && typeof b.id === 'string').slice(0, 100) : [];
+    } catch { return []; }
+  }
+  function storeBooks(list) {
+    try { localStorage.setItem('karaBookmarks', JSON.stringify(list.slice(0, 100))); } catch { /* storage off */ }
+  }
+
+  function card(post, zoomResets) {
+    const el = make('article', { className: 'card' });
+    const media = post.files.size > 0;
+    if (media) el.append(make('div', { className: 'media' }, ...[...post.files].map(([url, thumb]) => slide(url, thumb))));
+    const text = post.html && postText(post, post.onRef || ((id, url) => openThread({ ...post, thread: url || post.thread }, id)));
+    if (text && !media) el.append(make('div', { className: 'big' }, caption(text)));
+    if (post.files.size > 1) el.querySelector('.media').classList.add('many');
+    const count = post.files.size > 1 ? ` · pliki: ${post.files.size}, przesuń w bok` : '';
+    el.append(make('div', { className: 'info' },
+      make('div', { className: 'meta' }, `${post.board ? `/${post.board}/ · ` : ''}${post.time}${count}`),
+      ...(text && media ? [caption(text)] : [])));
+    const rail = make('div', { className: 'rail' });
+    if (media) {
+      const strip = el.querySelector('.media');
+      const index = () => strip.clientWidth ? Math.round(strip.scrollLeft / strip.clientWidth) : 0;
+      zoomResets.push(pinchZoom(el, () => strip.children[index()]));
+      const save = make('button', {}, make('b', {}, canSave ? '⬇️' : '⚠️'), canSave ? 'Zapisz' : 'Zapis wyłączony');
+      if (!canSave) save.disabled = true;
+      else save.addEventListener('click', event => { if (event.isTrusted) saveFiles([[...post.files.keys()][index()]], save, 'Zapisz'); });
+      rail.append(save);
+      if (canSave && post.files.size > 1) {
+        const all = make('button', {}, make('b', {}, '⬇️'), 'Wszystkie');
+        all.addEventListener('click', event => { if (event.isTrusted) saveFiles([...post.files.keys()], all, 'Wszystkie'); });
+        rail.append(all);
+      }
+      if (post.files.size > 1) {
+        const badge = make('div', { className: 'dots' }, `1 / ${post.files.size}`);
+        el.append(badge);
+        strip.addEventListener('scroll', () => {
+          const at = Math.min(post.files.size, index() + 1);
+          badge.textContent = `${at} / ${post.files.size}`;
+        }, { passive: true });
+      }
+    }
+    const threadUrl = post.thread ? safeUrl(post.thread) : null;
+    if (isSameOrigin(threadUrl) && isHttpUrl(threadUrl)) {
+      rail.append(make('button', { className: 'open', onclick: () => openThread(post) }, make('b', {}, '💬'), 'Wątek'));
+    }
+    const href = post.share || postUrl(post);
+    const tools = make('div', { className: 'tools' });
+    if (text) tools.append(button('Kopiuj', event => {
+      if (!event.isTrusted) return;
+      copyText(plainText(el.querySelector('.text')));
+    }));
+    if (href) tools.append(button('Link', event => { if (event.isTrusted) shareLink(href); }));
+    const threadKey = post.markThread || post.thread;
+    if (threadKey) {
+      const marked = () => loadBooks().some(b => b.thread === threadKey && b.id === post.id);
+      const mark = button(marked() ? 'W zakładkach' : 'Zakładka', event => {
+        if (!event.isTrusted) return;
+        const exists = marked();
+        let books = loadBooks().filter(b => !(b.thread === threadKey && b.id === post.id));
+        if (!exists) {
+          const snippet = text ? plainText(el.querySelector('.text')).replace(/\s+/g, ' ').slice(0, 80) : (post.id || '');
+          books.unshift({ thread: threadKey, id: post.id, board: post.board, title: snippet });
+        }
+        storeBooks(books);
+        mark.textContent = exists ? 'Zakładka' : 'W zakładkach';
+      });
+      tools.append(mark);
+    }
+    if (tools.childNodes.length) el.querySelector('.info').append(tools);
+    el.append(rail);
+    return el;
+  }
+
+  function makeFeed(hooks = {}) {
+    const el = make('div', { className: 'feed' });
+    const zoomResets = [];
+    const loadMedia = target => {
+      const { src, thumb } = target.dataset;
+      if (thumb && target.tagName === 'VIDEO') target.poster = thumb;
+      else if (thumb && !target.getAttribute('src')) target.style.backgroundImage = `url(${JSON.stringify(thumb)})`;
+      if (!target.getAttribute('src') && src) {
+        target._clearProblem?.();
+        target.src = src;
+      }
+    };
+    const unloadMedia = target => {
+      target._clearProblem?.();
+      target.style.backgroundImage = '';
+      if (target.getAttribute('src')) {
+        target.removeAttribute('src');
+        if (target.tagName === 'VIDEO') target.load();
+      }
+    };
+    // The browser's own snap animation is slow and its speed cannot be set, so vertical swipes are moved from here.
+    const GLIDE_MS = 180;
+    const cardHeight = () => el.firstElementChild?.getBoundingClientRect().height || el.clientHeight;
+    let glideFrame = 0;
+    let glideTo = 0;
+    let swipe = null; // the finger on the screen: { x, y, time, top, start, own, moves }
+    // Pulling the first post down reloads. A quick flick does not, so racing back to the top cannot lose the feed.
+    const pulled = (move, y) => (hooks.onPull && move.own && move.start === 0 && move.top < 2 ? y - move.y : 0);
+    const pullReady = (move, y, now) => pulled(move, y) > 100 && now - move.time > 300;
+    const stopGlide = () => {
+      cancelAnimationFrame(glideFrame);
+      glideFrame = 0;
+    };
+    const glide = index => {
+      stopGlide();
+      const from = el.scrollTop;
+      const started = performance.now();
+      glideTo = index;
+      el.style.scrollSnapType = 'none';
+      const step = now => {
+        const part = Math.min(1, Math.max(0, now - started) / GLIDE_MS);
+        el.scrollTop = from + (index * cardHeight() - from) * (1 - (1 - part) ** 3);
+        if (part < 1) glideFrame = requestAnimationFrame(step);
+        else {
+          glideFrame = 0;
+          el.style.scrollSnapType = '';
+        }
+      };
+      glideFrame = requestAnimationFrame(step);
+    };
+    // Unfolded text scrolls by itself until it reaches its end.
+    const innerScrolls = (node, dy) => {
+      for (let n = node; n && n !== el; n = n.parentElement) {
+        if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)
+          && (dy < 0 ? n.scrollTop + n.clientHeight < n.scrollHeight - 1 : n.scrollTop > 0)) return true;
+      }
+      return false;
+    };
+    el.addEventListener('touchstart', event => {
+      if (event.target.closest?.('.scrub')) return;
+      if (event.touches.length > 1) { // a second finger zooms, so the feed goes straight to a post
+        if (swipe?.own) {
+          el.scrollTop = Math.round(el.scrollTop / cardHeight()) * cardHeight();
+          el.style.scrollSnapType = '';
+        }
+        swipe = null;
+        hooks.onPullHint?.('');
+        return;
+      }
+      const { clientX: x, clientY: y } = event.touches[0];
+      swipe = { x, y, time: event.timeStamp, top: 0, start: 0, own: false, moves: [] };
+    }, { passive: true });
+    el.addEventListener('touchmove', event => {
+      if (!swipe || event.touches.length !== 1) return;
+      const { clientX: x, clientY: y } = event.touches[0];
+      if (!swipe.own) {
+        const dx = x - swipe.x;
+        const dy = y - swipe.y;
+        if (!dx && !dy) return;
+        if (event.target.closest?.('.scrub') || !event.cancelable || Math.abs(dx) > Math.abs(dy) || innerScrolls(event.target, dy)) {
+          swipe = null; // the browser handles this one
+          return;
+        }
+        // A swipe during the animation counts from the post it was heading to.
+        swipe.start = glideFrame ? glideTo : Math.round(el.scrollTop / cardHeight());
+        stopGlide();
+        Object.assign(swipe, { own: true, y, top: el.scrollTop });
+        el.style.scrollSnapType = 'none';
+      }
+      if (event.cancelable) event.preventDefault();
+      el.scrollTop = swipe.top + swipe.y - y;
+      hooks.onPullHint?.(pullReady(swipe, y, event.timeStamp) ? 'Puść, aby odświeżyć' : pulled(swipe, y) > 20 ? 'Pociągnij, aby odświeżyć' : '');
+      swipe.moves = [...swipe.moves.filter(move => event.timeStamp - move.time < 100), { time: event.timeStamp, y }];
+    }, { passive: false });
+    const release = event => {
+      const done = swipe;
+      swipe = null;
+      if (!done?.own) return;
+      hooks.onPullHint?.('');
+      const [first, last] = [done.moves[0], done.moves[done.moves.length - 1]];
+      const still = last === first || event.timeStamp - last.time > 100; // the finger stopped before it was lifted
+      const speed = still ? 0 : (first.y - last.y) / Math.max(1, last.time - first.time); // px per ms, up to the next post
+      const at = el.scrollTop / cardHeight();
+      const flick = event.type === 'touchend' && Math.abs(speed) > 0.3;
+      const forward = Math.sign(speed);
+      // A flick back towards where the finger started only undoes the drag.
+      const wanted = !flick ? Math.round(at) : done.start + (forward === Math.sign(done.y - last.y) ? forward : 0);
+      if (event.type === 'touchend' && pullReady(done, last.y, event.timeStamp)) {
+        el.style.scrollSnapType = '';
+        hooks.onPull();
+        return;
+      }
+      // One swipe moves by one post at most.
+      glide(Math.max(0, done.start - 1, Math.min(wanted, done.start + 1, el.children.length - 1)));
+    };
+    el.addEventListener('touchend', release);
+    el.addEventListener('touchcancel', release);
+    // Posts added during a fast swipe can leave the feed resting between two cards; finish the move.
+    const settleSnap = () => {
+      if (!el.clientHeight || swipe?.own || glideFrame) return;
+      const index = Math.round(el.scrollTop / cardHeight());
+      if (Math.abs(el.scrollTop - index * cardHeight()) > 2) glide(index);
+    };
+    let snapTimer;
+    if ('onscrollend' in el) el.onscrollend = settleSnap;
+    else el.addEventListener('scroll', () => {
+      clearTimeout(snapTimer);
+      snapTimer = setTimeout(settleSnap, 140);
+    }, { passive: true });
+    const updateCaptions = () => {
+      // Measure everything first, then change it, so the browser lays the page out once.
+      const cut = [...el.querySelectorAll('.caption:not(.open) .text')].map(text => [text, text.scrollHeight > text.clientHeight + 2]);
+      cut.forEach(([text, isCut]) => { text.nextElementSibling.hidden = !isCut; });
+    };
+    const onResize = () => updateCaptions();
+    window.addEventListener('resize', onResize);
+    const resetZoom = () => zoomResets.forEach(fn => fn());
+    const onVisReset = () => { if (document.hidden) resetZoom(); };
+    document.addEventListener('visibilitychange', onVisReset);
+
+    // Files load only near the screen and unload again, so long sessions stay light.
+    const near = new IntersectionObserver(entries => entries.forEach(({ target, isIntersecting }) => {
+      if (isIntersecting) loadMedia(target);
+      else unloadMedia(target);
+    }), { root: el, rootMargin: '100% 0px' });
+    const visible = new IntersectionObserver(entries => entries.forEach(({ target, intersectionRatio }) => {
+      target.dataset.visible = intersectionRatio >= 0.6 ? '1' : '';
+      if (!target.dataset.visible) {
+        target.pause();
+        target.dataset.held = '';
+      }
+      playVisible();
+    }), { root: el, threshold: [0, 0.6] });
+
+    const add = posts => {
+      const items = posts.map(p => card(p, zoomResets));
+      for (const item of items) {
+        el.append(item);
+        item.querySelectorAll('.slide > img, .slide > video').forEach(m => near.observe(m));
+        item.querySelectorAll('.slide > video').forEach(v => visible.observe(v));
+      }
+      // Measure everything first, then change it, so the browser lays the page out once.
+      const cut = items.map(item => item.querySelector('.caption .text')).filter(text => text && text.scrollHeight > text.clientHeight + 2);
+      cut.forEach(text => { text.nextElementSibling.hidden = false; });
+    };
+    const destroy = () => {
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisReset);
+      resetZoom();
+      near.disconnect();
+      visible.disconnect();
+      clearTimeout(snapTimer);
+      stopGlide();
+      el.onscrollend = null;
+      el.onscroll = null;
+      el.querySelectorAll('video').forEach(v => {
+        v.pause();
+        unloadMedia(v);
+      });
+    };
+    return { el, add, destroy };
+  }
+
+  // ---------- Thread panel and full-screen thread media ----------
+
+  let pendingAfterPop = null;
+  let backing = false;
+  let backFallback = null;
+  let skipLatePop = null;
+
+  // Every layer is one history entry, so Android's back button closes the top one.
+  function openLayer(layer) {
+    pauseAll();
+    history.pushState({ layer: root.querySelectorAll('.layer').length + 1 }, '');
+    root.append(layer);
+    current?.save();
+  }
+  addEventListener('popstate', event => {
+    // Every entry made here has a state. One without is a link opened again to the thread already on this page,
+    // which the browser does not load by itself.
+    if (!event.state && deepThreadMatch) { location.reload(); return; }
+    clearTimeout(backFallback);
+    backFallback = null;
+    backing = false;
+    if (skipLatePop) {
+      skipLatePop = null;
+      pauseAll();
+      playVisible();
+      return;
+    }
+    // Two quick back presses can arrive as one event, so close down to the depth of the entry reached.
+    [...root.querySelectorAll('.layer')].slice(event.state?.layer || 0).forEach(layer => {
+      layer.abort?.abort();
+      layer.cleanup?.();
+      layer.remove();
+    });
+    const next = pendingAfterPop;
+    pendingAfterPop = null;
+    if (next) next();
+    else current?.save();
+    pauseAll();
+    playVisible();
+  });
+  const goBack = then => {
+    const depth = root.querySelectorAll('.layer').length;
+    if (depth === 0) {
+      then?.();
+      return;
+    }
+    if (then) pendingAfterPop = then;
+    if (backing) return;
+    backing = true;
+    history.back();
+    const token = {};
+    backFallback = setTimeout(() => {
+      if (!backing) return;
+      backing = false;
+      const top = root.lastElementChild;
+      if (top?.classList.contains('layer')) {
+        top.abort?.abort();
+        top.cleanup?.();
+        top.remove();
+      }
+      // The real back event can arrive late and would close a second panel.
+      skipLatePop = token;
+      setTimeout(() => { if (skipLatePop === token) skipLatePop = null; }, 1500);
+      const next = pendingAfterPop;
+      pendingAfterPop = null;
+      next?.();
+      pauseAll();
+      playVisible();
+    }, 300);
+  };
+
+  let newestFirst = false;
+  // quotedId: opened from a >>quote, so go straight to that post; otherwise start at the top.
+  async function openThread(post, quotedId) {
+    const targetUrl = safeUrl(post.thread);
+    if (!isHttpUrl(targetUrl) || !isSameOrigin(targetUrl)) return;
+    const list = make('div', { className: 'posts' }, make('div', { className: 'row' }, 'Wczytywanie wątku…'));
+    const title = make('strong', {}, 'Wątek');
+    const sort = button('', () => { newestFirst = !newestFirst; render(); });
+    let posts = [];
+    let inFlight = false;
+    let loaded = false;
+    const rows = new Map();
+    const byPostId = new Map();
+    function render() {
+      sort.textContent = newestFirst ? 'Od najnowszych ⇅' : 'Od najstarszych ⇅';
+      const ordered = [...rows.values()];
+      if (newestFirst) ordered.reverse();
+      if (ordered.length) replace(list, ...ordered);
+      else if (loaded) replace(list, make('div', { className: 'row' }, 'Ten wątek nie ma postów albo został usunięty.'));
+      list.scrollTop = 0;
+    }
+    render();
+    const layer = make('div', { className: 'layer shade' },
+      make('section', { className: 'sheet' }, make('header', {}, title, sort, button('Zamknij', () => goBack())), list));
+    layer.onclick = event => { if (event.target === layer) goBack(); };
+    layer.abort = new _AbortController();
+    layer.thread = { thread: targetUrl.href, id: quotedId || '' };
+    openLayer(layer);
+    const load = async () => {
+      if (inFlight || layer.abort.signal.aborted || !layer.isConnected) return;
+      inFlight = true;
+      replace(list, make('div', { className: 'row' }, 'Wczytywanie wątku…'));
+      try {
+        const fetched = parsePosts(await fetchDoc(targetUrl.href, layer.abort.signal), targetUrl.href);
+        if (layer.abort.signal.aborted || !layer.isConnected) return;
+        posts = fetched;
+        loaded = true;
+        rows.clear();
+        byPostId.clear();
+        const jump = (id, url) => {
+          const row = byPostId.get(id);
+          if (!row) {
+            if (url && url !== targetUrl.href) openThread({ id, thread: url }, id);
+            return;
+          }
+          const apply = () => {
+            list.querySelector('.target')?.classList.remove('target');
+            row.classList.add('target');
+            row.scrollIntoView({ block: 'center' });
+            requestAnimationFrame(() => row.scrollIntoView({ block: 'center' }));
+          };
+          if (root.lastElementChild !== layer) goBack(apply); // tapped in the full-screen viewer above
+          else apply();
+        };
+        posts.forEach((p, idx) => {
+          const row = make('div', { className: 'row' }, make('div', { className: 'meta' }, `${p.time} · ${p.id}`));
+          if (p.html) row.append(postText(p, jump));
+          const href = postUrl(p);
+          if (href) row.append(make('div', { className: 'tools' }, button('Link', event => {
+            if (event.isTrusted) shareLink(href);
+          })));
+          for (const [url, thumb] of p.files) {
+            const tile = make('button', { className: 'thumb', onclick: () => openViewer(newestFirst ? [...posts].reverse() : posts, p, url, jump) },
+              thumb ? make('img', { loading: 'lazy', src: thumb, alt: 'Miniatura' }) : 'Plik');
+            if (isVideoUrl(url)) tile.append(make('span', {}, '▶ wideo'));
+            row.append(tile);
+          }
+          const rowKey = p.id && !rows.has(p.id) ? p.id : `${p.id || 'row'}_${idx}`;
+          rows.set(rowKey, row);
+          if (p.id && !byPostId.has(p.id)) byPostId.set(p.id, row);
+        });
+        title.textContent = `Posty: ${rows.size}`;
+        render();
+        byPostId.get(post.id)?.classList.add('target');
+        if (quotedId) jump(quotedId);
+      } catch (error) {
+        if (layer.abort.signal.aborted || !layer.isConnected) return;
+        replace(list, make('div', { className: 'row' }, `Nie udało się wczytać wątku (${error.message}).`,
+          // After an expired browser check only a real page load helps; /s/ then returns to the same post and thread.
+          button('Spróbuj ponownie', error.status === 403 ? () => { if (current?.save()) location.replace('/s/'); else location.reload(); } : load)));
+      } finally {
+        inFlight = false;
+      }
+    };
+    await load();
+  }
+
+  function openViewer(posts, start, url, jump) {
+    const withMedia = posts.filter(p => p.files.size).map(p => ({ ...p, share: postUrl(p), markThread: p.thread, thread: '', onRef: jump }));
+    const startIdx = withMedia.findIndex(p => p.id === start.id);
+    if (startIdx < 0) return;
+    const viewer = makeFeed();
+    const fileIdx = Math.max(0, [...start.files.keys()].indexOf(url));
+    const layer = make('div', { className: 'layer' }, viewer.el, make('nav', {}, button('← Wróć do wątku', () => goBack())));
+    layer.cleanup = () => viewer.destroy();
+    if (fileIdx > 0) layer.dataset.aligning = '1';
+    openLayer(layer);
+    viewer.add(withMedia);
+    const item = viewer.el.children[startIdx];
+    item.scrollIntoView();
+    const media = item.querySelector('.media');
+    const alignSlide = () => {
+      if (media && media.clientWidth) media.scrollLeft = fileIdx * media.clientWidth;
+      if (layer.dataset.aligning) {
+        delete layer.dataset.aligning;
+        playVisible();
+      }
+    };
+    if (media && media.clientWidth) alignSlide();
+    else requestAnimationFrame(alignSlide);
+  }
+
+  // ---------- Main feed ----------
+
+  const SAVED = 'karaFeedPlace3';
+  const KEEP_MS = 12 * 60 * 60 * 1000;
+  // A fresh start opens random posts. Coming back after Android stopped the app, or a reload, returns to the same post.
+  const returning = '@RETURNING@' === 'true' || Boolean(sessionStorage.karaBoard);
+
+  function sanitizeSavedPost(raw) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.files)) return null;
+    const files = new Map();
+    for (const pair of raw.files) {
+      if (!Array.isArray(pair) || typeof pair[0] !== 'string') continue;
+      const m = validMediaUrl(pair[0], location.href);
+      if (!m) continue;
+      files.set(m, typeof pair[1] === 'string' ? validThumbUrl(pair[1], location.href) : '');
+    }
+    const thread = typeof raw.thread === 'string' ? safeUrl(raw.thread, location.href) : null;
+    const cleanThread = isHttpUrl(thread) && isSameOrigin(thread) ? thread.href.split('#')[0] : '';
+    const html = typeof raw.html === 'string' ? raw.html : '';
+    if (!html && !files.size) return null;
+    return {
+      id: typeof raw.id === 'string' ? raw.id : '',
+      op: Boolean(raw.op),
+      files,
+      html,
+      thread: cleanThread,
+      board: typeof raw.board === 'string' && BOARDS.includes(raw.board) ? raw.board : '',
+      time: typeof raw.time === 'string' ? raw.time : '',
+      stamp: Number.isFinite(raw.stamp) ? raw.stamp : 0,
+    };
+  }
+
+  // Each history entry carries its own place, so Back from a link returns to what was read before it.
+  function savedPlace() {
+    // Only Back: opening the same link again keeps the entry's state, but must open the link.
+    const own = performance.getEntriesByType('navigation')[0]?.type === 'back_forward' && history.state?.place;
+    if (!own && openedBoard) return null;
+    if (!own && !returning) {
+      try { localStorage.removeItem(SAVED); } catch {}
+      return null;
+    }
+    try {
+      const saved = JSON.parse(own || localStorage.getItem(SAVED));
+      if (!saved || typeof saved !== 'object') return null;
+      if (!isBoardName(saved.board)) return null;
+      if (!Number.isFinite(saved.at) || Date.now() - saved.at < 0 || Date.now() - saved.at > KEEP_MS) return null;
+      if (!Array.isArray(saved.posts) || !saved.posts.length) return null;
+      const posts = saved.posts.map(sanitizeSavedPost).filter(Boolean);
+      if (!posts.length) return null;
+      const pages = Array.isArray(saved.pages)
+        ? saved.pages.filter(p => Array.isArray(p) && Number.isInteger(p[0]) && p[0] >= 0 && typeof p[1] === 'string' && (() => {
+            const u = safeUrl(p[1], location.href);
+            return isHttpUrl(u) && isSameOrigin(u);
+          })())
+        : [];
+      const page = Number.isInteger(saved.page) && saved.page >= -1 ? saved.page : -1;
+      const index = Number.isInteger(saved.index) ? Math.max(0, Math.min(saved.index, posts.length - 1)) : 0;
+      const thread = typeof saved.thread?.thread === 'string' && typeof saved.thread.id === 'string' ? saved.thread : null;
+      return { at: saved.at, board: saved.board, page, pages, posts, index, thread };
+    } catch { return null; }
+  }
+
+  const RECENT_SEEN_KEY = 'karaRecentSeen';
+  const RECENT_SEEN_LIMIT = 1200;
+  const compactKey = p => (p?.board && p?.id ? `${p.board}:${p.id}` : '');
+  const mediaKey = url => {
+    const u = safeUrl(url);
+    return u ? safeDecode(u.pathname) : '';
+  };
+  function loadRecentSeen() {
+    try {
+      const list = JSON.parse(localStorage.getItem(RECENT_SEEN_KEY));
+      return Array.isArray(list) ? list.filter(x => typeof x === 'string').slice(-RECENT_SEEN_LIMIT) : [];
+    } catch { return []; }
+  }
+  function storeRecentSeen(list) {
+    try { localStorage.setItem(RECENT_SEEN_KEY, JSON.stringify(list.slice(-RECENT_SEEN_LIMIT))); } catch { /* storage off */ }
+  }
+  function clearRecentSeen() {
+    try { localStorage.removeItem(RECENT_SEEN_KEY); } catch { /* storage off */ }
+  }
+
+  function readFeedCache(board) {
+    for (const storageKey of ['karaFeedCache', SAVED]) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(storageKey));
+        if (saved?.board !== board || !Array.isArray(saved.posts)) continue;
+        const posts = saved.posts.map(sanitizeSavedPost).filter(Boolean);
+        if (posts.length) return posts;
+      } catch { /* ignore broken cache */ }
+    }
+    return [];
+  }
+
+  let current;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { current?.save(); pauseAll(); } else playVisible();
+  });
+
+  // Page numbers and links from the site's own pager.
+  function pagerLinks(doc, pageUrl, board) {
+    const links = [];
+    for (const a of doc.querySelectorAll('a[href]')) {
+      if (a.closest(POST)) continue; // a link someone posted is not the pager
+      const link = safeUrl(a.getAttribute('href'), pageUrl);
+      if (!link || !isSameOrigin(link) || !isHttpUrl(link)) continue;
+      const parts = safeDecode(link.pathname).match(/^\/([^/]+)\/(\d+)(?:\.html|\/)?$/);
+      if (parts && parts[1] === board) links.push([+parts[2], link.href]);
+    }
+    return links;
+  }
+
+  // Merges newly discovered pager links into a board's known page map without replacing page 0's canonical URL.
+  function mergePagerLinks(known, doc, pageUrl, board) {
+    for (const [num, link] of pagerLinks(doc, pageUrl, board)) {
+      if (!known.has(num)) known.set(num, link);
+    }
+  }
+
+  // Weighted sampling without replacement: big boards show up more often (sqrt of pages) without drowning small ones.
+  function pickWeighted(items, weightOf, count) {
+    const pool = items.slice();
+    const picked = [];
+    while (picked.length < count && pool.length) {
+      let total = 0;
+      const weights = pool.map(item => {
+        const w = Math.max(0.01, weightOf(item));
+        total += w;
+        return w;
+      });
+      let roll = Math.random() * total;
+      let idx = pool.length - 1;
+      for (let i = 0; i < weights.length; i++) {
+        roll -= weights[i];
+        if (roll <= 0) { idx = i; break; }
+      }
+      picked.push(pool.splice(idx, 1)[0]);
+    }
+    return picked;
+  }
+
+  // Posts that start a thread, never replies: bag/deck sampling without replacement across boards and pages.
+  // Filters BEFORE slicing, tracks visited pages, discovers deep pager links, and interleaves results by board.
+  function createRandomDeck(ctx) {
+    const {
+      passes, isDuplicate, markShown, signal, filterActive,
+      boardPages = new Map(), visitedPages = new Map(), emptyBoards = new Set(),
+      drainedBoards = new Set(), boardBuffer = new Map(), bufferedKeys = new Set(),
+      boardStats = new Map(), recentBoards = [],
+    } = ctx;
+
+    const getVisited = board => {
+      if (!visitedPages.has(board)) visitedPages.set(board, new Set());
+      return visitedPages.get(board);
+    };
+    const bufferedBoards = () => [...boardBuffer.entries()].filter(([, list]) => list.length > 0).map(([b]) => b);
+
+    function boardWeight(board) {
+      const known = boardPages.get(board);
+      const base = known ? Math.max(1, Math.sqrt(known.size)) : 2;
+      const stats = boardStats.get(board);
+      const hitFactor = filterActive && stats && stats.fetches >= 1
+        ? (stats.hits > 0 ? 1 + 0.6 * (stats.hits / stats.fetches) : (stats.fetches >= 2 ? 0.35 : 0.7))
+        : 1;
+      const cooldown = recentBoards.includes(board) ? 0.15 : 1;
+      return base * hitFactor * cooldown;
+    }
+
+    function drain(maxCount = 6, singleBoardCap = 3) {
+      const out = [];
+      let lastBoard = recentBoards[recentBoards.length - 1] || '';
+      const activeBoards = () => bufferedBoards();
+      while (out.length < maxCount) {
+        const available = activeBoards();
+        if (!available.length) break;
+        if (available.length === 1 && out.length >= singleBoardCap) break;
+        const fresh = available.filter(b => b !== lastBoard && !recentBoards.includes(b));
+        const notLast = available.filter(b => b !== lastBoard);
+        const candidates = fresh.length ? fresh : (notLast.length ? notLast : available);
+        if (available.length === 1 && candidates[0] === lastBoard && out.length > 0 && singleBoardCap <= 1) break;
+        const board = candidates[Math.floor(Math.random() * candidates.length)];
+        const queue = boardBuffer.get(board);
+        while (queue.length) {
+          const post = queue.shift();
+          if (isDuplicate(post)) continue;
+          markShown(post);
+          out.push(post);
+          lastBoard = board;
+          recentBoards.push(board);
+          if (recentBoards.length > 3) recentBoards.shift();
+          break;
+        }
+        if (!queue.length) boardBuffer.delete(board);
+        if (available.length === 1 && out.length >= singleBoardCap) break;
+      }
+      return out;
+    }
+
+    async function next() {
+      const eligiblePool = () => BOARDS.filter(b => b !== '*' && !emptyBoards.has(b) && !drainedBoards.has(b) && !(boardBuffer.get(b)?.length));
+      const readyCount = bufferedBoards().length;
+      if (readyCount >= 2) {
+        const batch = drain(6, 3);
+        if (batch.length) return batch;
+      }
+      if (readyCount === 1 && !eligiblePool().length) {
+        const batch = drain(6, 2);
+        if (batch.length) return batch;
+      }
+      let failure = null;
+      const maxRounds = filterActive ? 10 : 5;
+      for (let round = 0; round < maxRounds && !signal.aborted; round++) {
+        const pool = eligiblePool();
+        if (!pool.length) {
+          const leftover = drain(6, 3);
+          if (leftover.length) return leftover;
+          break;
+        }
+        const boards = pickWeighted(pool, boardWeight, 3);
+        let addedThisRound = 0;
+        const jobs = boards.map(async board => {
+          const first = new _URL(`/${board}/`, location.href).href;
+          let doc;
+          if (!boardPages.has(board)) {
+            try {
+              doc = await fetchDoc(first, signal, 15000);
+            } catch (err) {
+              if (err.status === 404 || err.status === 410) emptyBoards.add(board); // closed: do not ask again
+              throw err;
+            }
+            const known = new Map([[0, first]]);
+            mergePagerLinks(known, doc, first, board);
+            boardPages.set(board, known);
+          }
+          const known = boardPages.get(board);
+          const visited = getVisited(board);
+          const unvisited = [...known.values()].filter(u => !visited.has(u));
+          if (!unvisited.length) { drainedBoards.add(board); return; }
+          const url = unvisited[Math.floor(Math.random() * unvisited.length)];
+          visited.add(url);
+          if (!doc || url !== first) {
+            try {
+              doc = await fetchDoc(url, signal, 15000);
+            } catch (err) {
+              if (err.status === 404 || err.status === 410) {
+                for (const [num, href] of [...known.entries()]) {
+                  if (href === url) known.delete(num);
+                }
+              }
+              throw err;
+            }
+            mergePagerLinks(known, doc, url, board);
+          }
+          const allOps = parsePosts(doc, url).filter(p => p.op);
+          if (!allOps.length && known.size <= 1) emptyBoards.add(board);
+          if (![...known.values()].some(u => !visited.has(u))) drainedBoards.add(board);
+          const seenPageMedia = new Set();
+          const matching = [];
+          for (const op of shuffle(allOps)) {
+            if (!passes(op) || isDuplicate(op)) continue;
+            const opKey = `${op.thread}|${op.id}`;
+            if (bufferedKeys.has(opKey)) continue;
+            const mKeys = [...op.files.keys()].map(mediaKey).filter(Boolean);
+            if (mKeys.length && mKeys.every(k => seenPageMedia.has(k))) continue;
+            mKeys.forEach(k => seenPageMedia.add(k));
+            bufferedKeys.add(opKey);
+            matching.push(op);
+          }
+          const stats = boardStats.get(board) || { fetches: 0, hits: 0 };
+          stats.fetches += 1;
+          if (matching.length) {
+            stats.hits += 1;
+            const queue = boardBuffer.get(board) || [];
+            queue.push(...matching);
+            boardBuffer.set(board, queue);
+            addedThisRound += matching.length;
+          }
+          boardStats.set(board, stats);
+        });
+        const all = Promise.allSettled(jobs);
+        // The first board with matching posts gives the others half a second more. Slower ones stay buffered for the next call.
+        // Not Promise.any, which WebViews older than Chrome 85 lack.
+        let quickTimer = 0;
+        const quick = new Promise(done => {
+          jobs.forEach(job => job.then(() => {
+            if (addedThisRound > 0 && !quickTimer) quickTimer = setTimeout(done, 500);
+          }, () => {}));
+        });
+        await Promise.race([all, quick]);
+        clearTimeout(quickTimer);
+        if (addedThisRound > 0 || bufferedBoards().length > 0) {
+          const batch = drain(6, 3);
+          if (batch.length) return batch;
+        }
+        const results = await all;
+        const reasons = results.map(r => r.reason).filter(Boolean);
+        const statusErr = reasons.find(e => e.status === 403 || e.status === 401);
+        if (statusErr) throw statusErr; // stop hammering when terms/browser check expired
+        failure = reasons.find(e => e.status) || failure || reasons[0] || null;
+        if (reasons.length === boards.length && !reasons.some(e => e.status)) break; // no answer at all: other boards are on the same server
+      }
+      if (failure) throw failure;
+      throw Object.assign(new Error('brak postów'), { code: 'no_posts' });
+    }
+
+    return { next };
+  }
+
+  function openSheet(title, list) {
+    const layer = make('div', { className: 'layer shade' }, make('section', { className: 'sheet' },
+      make('header', {}, make('strong', {}, title), button('Zamknij', () => goBack())), list));
+    layer.onclick = event => { if (event.target === layer) goBack(); };
+    openLayer(layer);
+  }
+
+  function openBoardList(board) {
+    const pick = name => goBack(() => showBoard(name));
+    const row = (name, code, title) => {
+      const el = make('button', { className: 'board', onclick: () => pick(name) }, make('b', {}, code), title);
+      if (name === board) el.setAttribute('aria-current', 'page');
+      return el;
+    };
+    const list = make('div', { className: 'posts' });
+    const find = make('input', {
+      className: 'find',
+      type: 'search',
+      placeholder: 'Szukaj działu',
+      autocomplete: 'off',
+      spellcheck: false,
+    });
+    find.setAttribute('enterkeyhint', 'search');
+    find.addEventListener('input', () => {
+      const q = find.value.trim().toLowerCase();
+      for (const el of list.querySelectorAll('.board')) {
+        el.hidden = Boolean(q) && !el.textContent.toLowerCase().includes(q);
+      }
+      for (const heading of list.querySelectorAll('h3')) {
+        let any = false;
+        for (let n = heading.nextElementSibling; n && n.tagName !== 'H3'; n = n.nextElementSibling) {
+          if (n.classList.contains('board') && !n.hidden) any = true;
+        }
+        heading.hidden = Boolean(q) && !any;
+      }
+    });
+    list.append(find, row(RANDOM, '🎲', 'Losowe posty ze wszystkich działów'));
+    for (const [group, boards] of Object.entries(GROUPS)) {
+      list.append(make('h3', {}, group), ...Object.entries(boards).map(([name, title]) => row(name, `/${name}/`, title)));
+    }
+    openSheet('Działy', list);
+  }
+
+  function openView(board) {
+    const choose = (name, label) => {
+      const active = feedFilter === name;
+      const el = button(active ? `✓ ${label}` : label, () => {
+        feedFilter = name;
+        try { localStorage.karaFilter = name; } catch { /* storage off */ }
+        goBack(() => showBoard(board));
+      }, 'board');
+      if (active) el.setAttribute('aria-current', 'page');
+      return el;
+    };
+    const scope = board === RANDOM
+      ? 'Tryb: Losowe (wszystkie działy)'
+      : `Tryb: /${board}/ (od najnowszych)`;
+    openSheet('Widok', make('div', { className: 'posts' },
+      make('h3', {}, scope),
+      choose('all', 'Wszystko'),
+      choose('image', 'Obrazki'),
+      choose('video', 'Wideo'),
+      choose('text', 'Tekst'),
+      button(hideSeen ? 'Obejrzane: ukryte' : 'Obejrzane: widoczne', () => {
+        hideSeen = !hideSeen;
+        try { localStorage.karaHideSeen = hideSeen ? '1' : '0'; } catch { /* storage off */ }
+        goBack(() => showBoard(board));
+      }, 'board'),
+      hostReady ? button('Otwieraj linki karachan.org w tej aplikacji…', event => {
+        if (event.isTrusted) _host.openLinkSettings(SAVE_TOKEN);
+      }, 'board') : ''));
+  }
+
+  function openBooks() {
+    const books = loadBooks();
+    const list = make('div', { className: 'posts' });
+    if (!books.length) list.append(make('div', { className: 'row' }, 'Brak zakładek.'));
+    for (const item of books) {
+      const label = item.title || item.id || 'Wątek';
+      list.append(make('button', {
+        className: 'board',
+        onclick: () => goBack(() => openThread({ id: item.id, thread: item.thread }, item.id)),
+      }, make('b', {}, item.board ? `/${item.board}/` : '★'), label));
+    }
+    openSheet('Zakładki', list);
+  }
+
+  // readyDoc is the already loaded page number startPage of the board.
+  function showBoard(board, readyDoc, saved, startPage = 0) {
+    if (!isBoardName(board)) board = RANDOM;
+    // Random mode has no page of its own; /s/ is the page the app starts on.
+    const base = new _URL(board === RANDOM ? '/s/' : `/${board}/`, location.href).href;
+    current?.abort.abort();
+    current?.destroy();
+    const pullHint = make('div', { className: 'pill', hidden: true });
+    const feed = makeFeed({
+      onPull: () => showBoard(board),
+      onPullHint: hint => { pullHint.hidden = !hint; pullHint.textContent = hint; },
+    });
+    const state = current = { page: saved ? saved.page : startPage - 1, save, destroy: feed.destroy, abort: new _AbortController() };
+    const pages = new Map(saved && saved.pages.length ? saved.pages : [[startPage, startPage ? new _URL(`${startPage}.html`, base).href : base]]);
+    const key = p => `${p.thread}|${p.id}`;
+    const shown = [];
+    const seen = new Set(saved?.posts.map(key));
+    const seenMedia = new Set();
+    for (const p of saved?.posts || []) {
+      for (const u of p.files.keys()) {
+        const mk = mediaKey(u);
+        if (mk) seenMedia.add(mk);
+      }
+    }
+    const recentSeenList = board === RANDOM ? loadRecentSeen() : [];
+    const recentSeenSet = new Set(recentSeenList);
+    if (hideSeen) {
+      try { for (const id of JSON.parse(localStorage.getItem('karaSeen')) || []) seen.add(id); } catch { /* storage off */ }
+    }
+    const isDuplicate = p => {
+      if (seen.has(key(p))) return true;
+      if (board === RANDOM) {
+        const ck = compactKey(p);
+        if (ck && recentSeenSet.has(ck)) return true;
+        const mKeys = [...p.files.keys()].map(mediaKey).filter(Boolean);
+        if (mKeys.length && mKeys.every(k => seenMedia.has(k))) return true;
+      }
+      return false;
+    };
+    const markShown = p => {
+      seen.add(key(p));
+      for (const u of p.files.keys()) {
+        const mk = mediaKey(u);
+        if (mk) seenMedia.add(mk);
+      }
+      if (board === RANDOM) {
+        const ck = compactKey(p);
+        if (ck && !recentSeenSet.has(ck)) {
+          recentSeenSet.add(ck);
+          recentSeenList.push(ck);
+        }
+      }
+    };
+    let status = make('div', { className: 'card' });
+    const say = (text, label, action) => replace(status, message(text, button(label, action, 'primary')));
+    let loading = false;
+    let observerPaused = false;
+
+    // Android can stop the app in the background, so the place is stored rather than only kept in memory.
+    function save() {
+      if (current !== state || !shown.length || !feed.el.clientHeight) return false;
+      const index = Math.max(0, Math.min(Math.round(feed.el.scrollTop / feed.el.clientHeight) || 0, shown.length - 1));
+      // Everything below is kept: feeds continue from the next page, so a dropped post would never be shown again.
+      const write = before => {
+        const from = Math.max(0, index - before);
+        const posts = shown.slice(from).map(p => ({ ...p, files: [...p.files] }));
+        const thread = [...root.querySelectorAll('.layer')].reverse().find(layer => layer.thread)?.thread;
+        const place = JSON.stringify({ at: Date.now(), board, page: state.page, pages: [...pages], posts, index: index - from, thread });
+        try { history.replaceState({ ...history.state, place }, ''); } catch { /* too large or too often */ }
+        try {
+          localStorage.setItem(SAVED, place);
+        } catch {
+          // Give SAVED priority over the offline cache before shrinking the history window.
+          try { localStorage.removeItem('karaFeedCache'); } catch { /* storage off */ }
+          localStorage.setItem(SAVED, place);
+        }
+        try {
+          const cachePosts = shown.slice(index, index + 20).map(p => ({ ...p, files: [...p.files] }));
+          localStorage.setItem('karaFeedCache', JSON.stringify({ at: Date.now(), board, posts: cachePosts }));
+        } catch { /* storage off */ }
+        if (hideSeen) {
+          const ids = new Set();
+          try { for (const id of JSON.parse(localStorage.getItem('karaSeen')) || []) ids.add(id); } catch { /* storage off */ }
+          ids.add(key(shown[index]));
+          try { localStorage.setItem('karaSeen', JSON.stringify([...ids].filter(id => typeof id === 'string').slice(-500))); } catch { /* storage off */ }
+        }
+      };
+      try {
+        write(50);
+      } catch {
+        try { write(0); } catch {
+          try { localStorage.removeItem(SAVED); } catch {}
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function addPosts(posts) {
+      sessionStorage.karaBoard = board;
+      const top = feed.el.scrollTop;
+      const waiting = top > status.offsetTop - feed.el.clientHeight;
+      // Scroll snapping sticks to the card on screen. Reusing the loading card would drag the reader to the new end,
+      // which loads another page, and so on to the last one. A new card and a fixed position prevent that.
+      more.unobserve(status);
+      status.remove();
+      status = make('div', { className: 'card' });
+      feed.add(posts);
+      feed.el.append(status);
+      shown.push(...posts);
+      if (waiting) feed.el.scrollTop = top;
+      if (!observerPaused) more.observe(status);
+    }
+
+    const passes = p => {
+      if (feedFilter === 'image') return [...p.files.keys()].some(u => !isVideoUrl(u));
+      if (feedFilter === 'video') return [...p.files.keys()].some(isVideoUrl);
+      if (feedFilter === 'text') return p.files.size === 0;
+      return true;
+    };
+    const unseen = posts => posts.filter(p => passes(p) && !seen.has(key(p)) && seen.add(key(p)));
+    const randomDeck = board === RANDOM ? createRandomDeck({
+      passes, isDuplicate, markShown, signal: state.abort.signal, filterActive: feedFilter !== 'all',
+    }) : null;
+    const resetRandom = () => { clearRecentSeen(); showBoard(RANDOM); };
+
+    async function loadMore() {
+      if (loading || current !== state) return;
+      if (observerPaused) {
+        observerPaused = false;
+        more.observe(status);
+      }
+      loading = true;
+      replace(status, message('Wczytywanie…'));
+      try {
+        let added = 0;
+        let emptyPages = 0;
+        while (!added) {
+          if (board === RANDOM) {
+            const posts = await randomDeck.next();
+            if (current !== state) return;
+            added = posts.length;
+            if (added) {
+              storeRecentSeen(recentSeenList);
+              addPosts(posts);
+              save();
+            } else {
+              observerPaused = true;
+              more.disconnect();
+              say('Nie ma już nowych postów do wylosowania.', 'Losuj od nowa', resetRandom);
+              return;
+            }
+            continue;
+          }
+          const next = Math.min(...[...pages.keys()].filter(n => n > state.page));
+          if (next === Infinity) {
+            observerPaused = true;
+            more.disconnect();
+            if (shown.length) say('To już ostatnia strona.', 'Od najnowszych', () => showBoard(board));
+            else say('Nie ma tu żadnych postów.', 'Losowe posty', () => showBoard(RANDOM));
+            return;
+          }
+          const url = pages.get(next);
+          let doc;
+          try {
+            doc = readyDoc || await fetchDoc(url, state.abort.signal);
+          } catch (err) {
+            if ((err.status === 404 || err.status === 410) && next > 0) {
+              pages.delete(next);
+              state.page = next;
+              continue;
+            }
+            throw err;
+          }
+          readyDoc = null;
+          if (current !== state) return;
+          state.page = next;
+          for (const [number, link] of pagerLinks(doc, url, board)) pages.set(number, link);
+          // Feeds show only posts that start a thread; replies are read in the thread panel.
+          const posts = unseen(parsePosts(doc, url).filter(p => p.op)).sort((a, b) => b.stamp - a.stamp);
+          added = posts.length;
+          if (added) {
+            addPosts(posts);
+            save();
+          } else if (++emptyPages >= 5) {
+            observerPaused = true;
+            more.disconnect();
+            say('Nie znaleziono nowych postów na kolejnych stronach.', 'Wczytaj dalej', loadMore);
+            return;
+          }
+        }
+      } catch (error) {
+        if (current !== state) return;
+        observerPaused = true;
+        more.disconnect();
+        if (error.code === 'no_posts') {
+          say('Nie znaleziono nowych postów.', 'Losuj od nowa', resetRandom);
+          return;
+        }
+        if (!error.status && !shown.length) {
+          const cached = unseen(readFeedCache(board));
+          if (cached.length) {
+            addPosts(cached);
+            say('Brak połączenia. Pokazuję ostatnio zapisane posty.', 'Spróbuj ponownie', loadMore);
+            return;
+          }
+        }
+        // A 403 here usually means the browser check expired; a real page load shows it again.
+        // Without a connection a page load would only replace the app with the browser's error page.
+        const reload = () => {
+          sessionStorage.karaBoard = board;
+          if (save()) { location.replace('/s/'); return; } // any other address would open as a link, from its first post
+          try { localStorage.removeItem(SAVED); } catch {}
+          location.replace(base);
+        };
+        say(error.status ? `Nie udało się wczytać postów (${error.message}).` : 'Brak połączenia z serwerem.',
+          'Wczytaj ponownie', error.status ? reload : loadMore);
+      } finally {
+        loading = false;
+      }
+    }
+    const more = new IntersectionObserver(entries => entries[entries.length - 1].isIntersecting && loadMore(),
+      { root: feed.el, rootMargin: '300% 0px' });
+
+    const tabs = [RANDOM, '*', 's'];
+    const tab = (name, label, action = () => showBoard(name)) => {
+      const el = button(label, action);
+      if (name === board) el.setAttribute('aria-current', 'page');
+      return el;
+    };
+    feed.el.append(status);
+    replace(root, feed.el, make('nav', {},
+      tab(RANDOM, 'Losowe'), tab('*', '/*/'), tab('s', '/s/'),
+      tabs.includes(board) ? button('Działy ▾', () => openBoardList(board)) : tab(board, `/${board}/ ▾`, () => openBoardList(board)),
+      Object.assign(button('↻', () => showBoard(board)), { ariaLabel: 'Odśwież' }),
+      button('Widok', () => openView(board)),
+      button('Zakładki', openBooks)), pullHint);
+    let settle;
+    feed.el.onscroll = () => { clearTimeout(settle); settle = setTimeout(save, 500); };
+    if (!saved) return loadMore();
+    addPosts(saved.posts);
+    feed.el.scrollTop = saved.index * feed.el.clientHeight;
+  }
+
+  // ---------- Start ----------
+
+  async function readSnippet(response, limit = 4096) {
+    if (!response.body) return '';
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let out = '';
+    try {
+      while (out.length < limit) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        out += decoder.decode(value, { stream: true });
+      }
+    } finally {
+      reader.cancel().catch(() => {});
+    }
+    return out
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 200);
+  }
+
+  // The site refuses files until its own script has set its cookies, so wait for that script.
+  // Returns '' once files load, otherwise what the server answered.
+  async function fileProblem() {
+    const thumbs = [...document.querySelectorAll('.fileThumb img')]
+      .map(img => validThumbUrl(img.getAttribute('src'), location.href))
+      .filter(Boolean);
+    let answer = '';
+    let badThumbCount = 0;
+    const deadline = Date.now() + 20000;
+    for (let i = 0; thumbs.length && i < 8 && Date.now() < deadline;) {
+      const t = makeTimeoutSignal(8000);
+      try {
+        const response = await _fetch(thumbs[0], { cache: 'reload', signal: t.signal });
+        const type = (response.headers.get('content-type') || 'brak typu').toLowerCase();
+        if (response.ok && (type.startsWith('image/') || type === 'brak typu')) {
+          response.body?.cancel().catch(() => {});
+          return '';
+        }
+        if (response.status === 404) {
+          response.body?.cancel().catch(() => {});
+          thumbs.shift();
+          badThumbCount = 0;
+          continue; // deleted file does not count against retry budget
+        }
+        const body = type.startsWith('text/') ? await readSnippet(response) : '';
+        if (!type.startsWith('text/')) response.body?.cancel().catch(() => {});
+        answer = `HTTP ${response.status}, ${type}, Cloudflare: ${response.headers.get('cf-mitigated') || 'nie'}\n${body}`;
+      } catch (error) {
+        answer = `Błąd sieci: ${error.message}`;
+        if (++badThumbCount >= 2 && thumbs.length > 1) {
+          thumbs.shift();
+          badThumbCount = 0;
+          continue;
+        }
+      } finally {
+        t.clear();
+      }
+      i++;
+      await new Promise(done => setTimeout(done, 1000));
+    }
+    if (!thumbs.length) {
+      // Nothing to check with, so just give the site's script the time it normally needs.
+      await new Promise(done => setTimeout(done, 3000));
+      return '';
+    }
+    // Names only (skip valueless fragments): cookie values identify the user.
+    const cookies = document.cookie
+      .split(';')
+      .map(c => c.trim())
+      .filter(c => c.includes('='))
+      .map(c => c.split('=')[0].trim())
+      .filter(Boolean)
+      .join(', ');
+    return `${answer}\nCiasteczka: ${cookies || 'brak'}\nBłędy skryptów: ${scriptErrors.slice(0, 3).join(' | ') || 'brak'}`;
+  }
+
+  const isChallenge = () => Boolean(window._cf_chl_opt || document.querySelector('#challenge-form, #cf-challenge-running'));
+
+  async function start() {
+    if (isChallenge()) { host.remove(); return; } // Cloudflare's check must stay visible and usable
+    const open = () => {
+      const saved = savedPlace();
+      history.replaceState({ layer: 0 }, ''); // a reload may have kept the state of a layer that no longer exists
+      const storedBoard = sessionStorage.karaBoard;
+      const board = openedBoard || (isBoardName(storedBoard) ? storedBoard : RANDOM);
+      const usable = boardPage || (!openedBoard && isIndexDoc);
+      const doc = !saved && usable && board === pathBoard && document.querySelector(POST) ? document.cloneNode(true) : null;
+      const shown = saved ? showBoard(saved.board, null, saved) : showBoard(board, doc, null, doc ? boardPage : 0); // a page that is gone has no posts: start from the first
+      if (saved?.thread) openThread(saved.thread, saved.thread.id);
+      else if (!saved && deepThreadMatch) {
+        openThread({ id: deepHash || deepThreadMatch[2], thread: location.href.split('#')[0] }, deepHash || deepThreadMatch[2]);
+      }
+      return shown;
+    };
+    const begin = async () => {
+      replace(root, message('Przygotowuję pliki…'));
+      const problem = await fileProblem();
+      if (problem) {
+        // One automatic reload, because the site may need a fresh page after its cookies are set.
+        if (!sessionStorage.karaReloaded) {
+          sessionStorage.karaReloaded = '1';
+          location.reload();
+          return;
+        }
+        replace(root, message(`Strona odmawia wydania plików.\n\n${problem}`,
+          button('Spróbuj ponownie', () => location.reload(), 'primary'),
+          button('Pokaż zwykłą stronę', () => host.remove()),
+          button('Pokaż feed mimo to', open)));
+        return;
+      }
+      sessionStorage.removeItem('karaReloaded');
+      await open();
+      // Drops the site's own page so it stops loading files behind the feed.
+      // Without any thumbnail nothing proved that its script has finished, so the page stays.
+      if (root.querySelector('article') && document.querySelector('.fileThumb')) replace(document.body);
+    };
+    const terms = document.getElementById('regulamin');
+    const showTerms = () => {
+      const rules = terms?.querySelector('div');
+      replace(root, message(`Regulamin karachan.org\n\n${rules ? plainText(rules).replace(/\n\s+/g, '\n') : ''}`,
+        button('Akceptuję regulamin', () => {
+          try { window.accept?.(); } catch { /* the site's own handler; the cookie below is what counts */ }
+          document.cookie = `regulamin=accepted; max-age=31536000; path=/; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}`;
+          begin();
+        }, 'primary'),
+        button('Nie zgadzam się', () => replace(root, message(
+          'Bez akceptacji regulaminu strona nie udostępnia plików. Możesz zamknąć aplikację lub wrócić do regulaminu.',
+          button('Pokaż regulamin', showTerms, 'primary'),
+        )))));
+    };
+    if (!terms || /(?:^|;\s*)regulamin=accepted(?:;|$)/.test(document.cookie)) return begin();
+    showTerms();
+  }
+  if (document.readyState === 'loading') {
+    addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
+})();
