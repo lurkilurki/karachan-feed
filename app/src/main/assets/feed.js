@@ -1148,6 +1148,7 @@
       let touchStart = null;
       let lastTap = null;
       let lastTouchToggle = 0;
+      let lastTouchEnd = 0;
       let holdTimer = 0;
       let holdReady = false; // held long enough for the thread, which waits for the release because a longer hold speeds up the film
       let boosted = null; // the film sped up while the finger stays down
@@ -1158,6 +1159,7 @@
         if (!boosted) return;
         boosted.playbackRate = boosted.defaultPlaybackRate; // the speed chosen with its button
         boosted = null;
+        lastTouchEnd = Date.now();
         el.querySelector('.boost')?.remove();
       };
       const openHeld = () => {
@@ -1165,6 +1167,7 @@
         if (!touchStart || !el.isConnected) return;
         touchStart = null;
         lastTap = null;
+        lastTouchEnd = Date.now();
         swallowClick = true;
         buzz();
         openThread(post);
@@ -1204,6 +1207,7 @@
       }, { passive: false });
       el.addEventListener('touchcancel', () => { cancelHold(); touchStart = null; }, { passive: true });
       el.addEventListener('touchend', event => {
+        lastTouchEnd = Date.now();
         if (holdReady && event.touches.length === 0) { openHeld(); return; }
         if (boosted) touchStart = null;
         cancelHold();
@@ -1224,7 +1228,8 @@
         }
       }, { passive: true });
       el.addEventListener('dblclick', event => {
-        if (!event.isTrusted || Date.now() - lastTouchToggle < 450 || ignored(event.target)) return;
+        // Touch double-taps are handled by touchend; ignore WebView's stray dblclick after touch (e.g. boost release + pause tap).
+        if (!event.isTrusted || Date.now() - lastTouchEnd < 700 || Date.now() - lastTouchToggle < 450 || ignored(event.target)) return;
         if (blurMedia && event.target.closest?.('.slide:not(.unblur)')) return;
         toggleFavorite(event.clientX, event.clientY);
       });
@@ -1725,9 +1730,43 @@
     } catch { return null; }
   }
 
+  const SEEN_KEY = 'karaSeen';
+  const SEEN_LIMIT = 5000;
   const RECENT_SEEN_KEY = 'karaRecentSeen';
   const RECENT_SEEN_LIMIT = 1200;
   const compactKey = p => (p?.board && p?.id ? `${p.board}:${p.id}` : '');
+  const normalizeSeenEntry = entry => {
+    if (typeof entry !== 'string' || !entry) return '';
+    const sep = entry.indexOf('|');
+    if (sep >= 0) {
+      const id = entry.slice(sep + 1);
+      const u = safeUrl(entry.slice(0, sep));
+      const m = u && safeDecode(u.pathname).match(/^\/([^/]+)\//);
+      return m && id ? `${m[1]}:${id}` : '';
+    }
+    return entry.includes(':') ? entry : '';
+  };
+  const dedupeTail = (list, limit) => {
+    const out = [];
+    const seen = new Set();
+    for (let i = list.length - 1; i >= 0; i--) {
+      const k = list[i];
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(k);
+      if (out.length >= limit) break;
+    }
+    return out.reverse();
+  };
+  function loadSeen() {
+    try {
+      const list = JSON.parse(localStorage.getItem(SEEN_KEY));
+      return Array.isArray(list) ? dedupeTail(list.map(normalizeSeenEntry), SEEN_LIMIT) : [];
+    } catch { return []; }
+  }
+  function storeSeen(list) {
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(dedupeTail(list, SEEN_LIMIT))); } catch { /* storage off */ }
+  }
   const mediaKey = url => {
     const u = safeUrl(url);
     return u ? safeDecode(u.pathname) : '';
@@ -1735,14 +1774,18 @@
   function loadRecentSeen() {
     try {
       const list = JSON.parse(localStorage.getItem(RECENT_SEEN_KEY));
-      return Array.isArray(list) ? list.filter(x => typeof x === 'string').slice(-RECENT_SEEN_LIMIT) : [];
+      return Array.isArray(list) ? dedupeTail(list.filter(x => typeof x === 'string'), RECENT_SEEN_LIMIT) : [];
     } catch { return []; }
   }
   function storeRecentSeen(list) {
-    try { localStorage.setItem(RECENT_SEEN_KEY, JSON.stringify(list.slice(-RECENT_SEEN_LIMIT))); } catch { /* storage off */ }
+    try { localStorage.setItem(RECENT_SEEN_KEY, JSON.stringify(dedupeTail(list, RECENT_SEEN_LIMIT))); } catch { /* storage off */ }
   }
   function clearRecentSeen() {
     try { localStorage.removeItem(RECENT_SEEN_KEY); } catch { /* storage off */ }
+  }
+  function clearAllSeen() {
+    try { localStorage.removeItem(SEEN_KEY); } catch { /* storage off */ }
+    clearRecentSeen();
   }
 
   function readFeedCache(board) {
@@ -2201,12 +2244,26 @@
       },
     );
 
-    const seenRow = makeSwitchRow('Ukryj obejrzane', 'Pomija posty, które już były na ekranie', hideSeen, row => {
+    const seenRow = makeSwitchRow('Ukryj obejrzane', 'Pomija obejrzane wątki (także z nowymi odpowiedziami)', hideSeen, row => {
       hideSeen = !hideSeen;
       dirty = true;
       try { localStorage.karaHideSeen = hideSeen ? '1' : '0'; } catch { /* storage off */ }
       row.setAttribute('aria-checked', hideSeen ? 'true' : 'false');
     });
+
+    const seenCount = () => new Set([...loadSeen(), ...loadRecentSeen()]).size;
+    const clearSeenRow = make('button', { type: 'button', className: 'action-row' },
+      make('span', { className: 'opt-label' },
+        make('strong', {}, 'Wyczyść historię obejrzanych'),
+        make('small', {}, `Zapamiętano: ${seenCount()}`)),
+      make('span', { className: 'chev' }, '›'));
+    clearSeenRow.onclick = () => {
+      clearAllSeen();
+      current?.clearSeenMemory?.();
+      dirty = true;
+      clearSeenRow.querySelector('small').textContent = 'Zapamiętano: 0';
+      showNotice('Wyczyszczono historię obejrzanych');
+    };
 
     const gayRow = makeSwitchRow('Dział /g/ (Gay Bar)', '', gayBarChoice === '1', () => {
       if (nsfwMode !== 'show') {
@@ -2253,6 +2310,7 @@
         scopeHeading,
         make('div', { className: 'view-pad' }, filterSeg),
         seenRow,
+        clearSeenRow,
         make('h3', {}, 'Ochrona NSFW'),
         make('div', { className: 'view-pad' }, nsfwSeg, nsfwDesc),
         gayRow,
@@ -2396,7 +2454,7 @@
   }
 
   // readyDoc is the already loaded page number startPage of the board.
-  function showBoard(board, readyDoc, saved, startPage = 0) {
+  function showBoard(board, readyDoc, saved, startPage = 0, ignoreHistory = false) {
     if (!isBoardName(board)) board = RANDOM;
     // Random mode has no page of its own; /s/ is the page the app starts on.
     const base = new _URL(board === RANDOM ? '/s/' : `/${board}/`, location.href).href;
@@ -2407,7 +2465,6 @@
       onPull: () => showBoard(board),
       onPullHint: hint => { pullHint.hidden = !hint; pullHint.textContent = hint; },
     });
-    const state = current = { page: saved ? saved.page : startPage - 1, save, destroy: feed.destroy, abort: new _AbortController() };
     const pages = new Map(saved && saved.pages.length ? saved.pages : [[startPage, startPage ? new _URL(`${startPage}.html`, base).href : base]]);
     const key = p => `${p.thread}|${p.id}`;
     const shown = [];
@@ -2421,13 +2478,33 @@
     }
     const recentSeenList = board === RANDOM ? loadRecentSeen() : [];
     const recentSeenSet = new Set(recentSeenList);
-    if (hideSeen) {
-      try { for (const id of JSON.parse(localStorage.getItem('karaSeen')) || []) seen.add(id); } catch { /* storage off */ }
-    }
+    const historyActive = hideSeen && !ignoreHistory;
+    const historySet = new Set(historyActive ? loadSeen() : []);
+    const rememberedKeys = new Set();
+    let seenCleared = false;
+    let hiddenBySeen = 0;
+    const state = current = {
+      page: saved ? saved.page : startPage - 1,
+      save,
+      destroy: feed.destroy,
+      abort: new _AbortController(),
+      clearSeenMemory: () => {
+        seenCleared = true;
+        recentSeenList.length = 0;
+        recentSeenSet.clear();
+        historySet.clear();
+        rememberedKeys.clear();
+      },
+    };
     const isDuplicate = p => {
       if (seen.has(key(p))) return true;
+      const ck = compactKey(p);
+      if (historyActive && ck && historySet.has(ck)) {
+        seen.add(key(p));
+        hiddenBySeen++;
+        return true;
+      }
       if (board === RANDOM) {
-        const ck = compactKey(p);
         if (ck && recentSeenSet.has(ck)) return true;
         const mKeys = [...p.files.keys()].map(mediaKey).filter(Boolean);
         if (mKeys.length && mKeys.every(k => seenMedia.has(k))) return true;
@@ -2440,12 +2517,31 @@
         const mk = mediaKey(u);
         if (mk) seenMedia.add(mk);
       }
+    };
+    const rememberShown = index => {
+      if (seenCleared || !shown.length || root.querySelector('.layer')) return;
+      const fresh = [];
+      for (let i = 0; i <= index && i < shown.length; i++) {
+        const ck = compactKey(shown[i]);
+        if (!ck || rememberedKeys.has(ck)) continue;
+        rememberedKeys.add(ck);
+        fresh.push(ck);
+      }
+      if (!fresh.length) return;
+      const seenList = loadSeen();
+      seenList.push(...fresh);
+      storeSeen(seenList);
       if (board === RANDOM) {
-        const ck = compactKey(p);
-        if (ck && !recentSeenSet.has(ck)) {
-          recentSeenSet.add(ck);
+        for (const ck of fresh) {
+          if (recentSeenSet.has(ck)) {
+            const pos = recentSeenList.indexOf(ck);
+            if (pos >= 0) recentSeenList.splice(pos, 1);
+          } else {
+            recentSeenSet.add(ck);
+          }
           recentSeenList.push(ck);
         }
+        storeRecentSeen(recentSeenList);
       }
     };
     let status = make('div', { className: 'card' });
@@ -2457,6 +2553,8 @@
     function save() {
       if (current !== state || !shown.length || !feed.el.clientHeight) return false;
       const index = Math.max(0, Math.min(Math.round(feed.el.scrollTop / feed.el.clientHeight) || 0, shown.length - 1));
+      // Record actually viewed cards outside write(), so a quota error on SAVED never drops history.
+      rememberShown(index);
       // Everything below is kept: feeds continue from the next page, so a dropped post would never be shown again.
       const write = before => {
         const from = Math.max(0, index - before);
@@ -2475,12 +2573,6 @@
           const cachePosts = shown.slice(index, index + 20).map(p => ({ ...p, files: [...p.files] }));
           localStorage.setItem('karaFeedCache', JSON.stringify({ at: Date.now(), board, posts: cachePosts }));
         } catch { /* storage off */ }
-        if (hideSeen) {
-          const ids = new Set();
-          try { for (const id of JSON.parse(localStorage.getItem('karaSeen')) || []) ids.add(id); } catch { /* storage off */ }
-          ids.add(key(shown[index]));
-          try { localStorage.setItem('karaSeen', JSON.stringify([...ids].filter(id => typeof id === 'string').slice(-500))); } catch { /* storage off */ }
-        }
       };
       try {
         write(50);
@@ -2516,11 +2608,25 @@
       if (feedFilter === 'text') return p.files.size === 0;
       return true;
     };
-    const unseen = posts => posts.filter(p => passes(p) && !seen.has(key(p)) && seen.add(key(p)));
+    const unseen = posts => posts.filter(p => {
+      if (!passes(p)) return false;
+      const k = key(p);
+      if (seen.has(k)) return false;
+      if (historyActive) {
+        const ck = compactKey(p);
+        if (ck && historySet.has(ck)) {
+          seen.add(k);
+          hiddenBySeen++;
+          return false;
+        }
+      }
+      seen.add(k);
+      return true;
+    });
     const randomDeck = board === RANDOM ? createRandomDeck({
-      passes, isDuplicate, markShown, signal: state.abort.signal, filterActive: feedFilter !== 'all' || nsfwMode !== 'show',
+      passes, isDuplicate, markShown, signal: state.abort.signal, filterActive: feedFilter !== 'all' || nsfwMode !== 'show' || historyActive,
     }) : null;
-    const resetRandom = () => { clearRecentSeen(); showBoard(RANDOM); };
+    const resetRandom = () => { clearRecentSeen(); showBoard(RANDOM, undefined, undefined, 0, true); };
 
     async function loadMore() {
       if (loading || current !== state) return;
@@ -2538,7 +2644,6 @@
             const posts = await randomDeck.next();
             if (current !== state) return;
             added = posts.length; // never 0: the deck throws 'no_posts' instead
-            storeRecentSeen(recentSeenList);
             addPosts(posts);
             save();
             continue;
@@ -2548,6 +2653,8 @@
             observerPaused = true;
             more.disconnect();
             if (shown.length) say('To już ostatnia strona.', 'Od najnowszych', () => showBoard(board));
+            else if (hiddenBySeen > 0) replace(status, message(`Wszystko tu już widziałeś (ukryto: ${hiddenBySeen}).`,
+              button('Pokaż obejrzane', () => showBoard(board, undefined, undefined, 0, true), 'primary')));
             else say('Nie ma tu żadnych postów.', 'Losowe posty', () => showBoard(RANDOM));
             return;
           }
@@ -2576,7 +2683,13 @@
           } else if (++emptyPages >= 5) {
             observerPaused = true;
             more.disconnect();
-            say('Nie znaleziono nowych postów na kolejnych stronach.', 'Wczytaj dalej', loadMore);
+            if (hiddenBySeen > 0 && !shown.length) {
+              replace(status, message(`Wszystko tu już widziałeś (ukryto: ${hiddenBySeen}).`,
+                button('Pokaż obejrzane', () => showBoard(board, undefined, undefined, 0, true), 'primary'),
+                button('Wczytaj dalej', loadMore)));
+            } else {
+              say('Nie znaleziono nowych postów na kolejnych stronach.', 'Wczytaj dalej', loadMore);
+            }
             return;
           }
         }
@@ -2585,11 +2698,17 @@
         observerPaused = true;
         more.disconnect();
         if (error.code === 'no_posts') {
-          say('Nie znaleziono nowych postów.', 'Losuj od nowa', resetRandom);
+          say(hiddenBySeen > 0 ? `Wszystko tu już widziałeś (ukryto: ${hiddenBySeen}).` : 'Nie znaleziono nowych postów.', 'Losuj od nowa', resetRandom);
           return;
         }
         if (!error.status && !shown.length) {
-          const cached = unseen(readFeedCache(board));
+          const cached = readFeedCache(board).filter(p => {
+            if (!passes(p)) return false;
+            const k = key(p);
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+          });
           if (cached.length) {
             addPosts(cached);
             say('Brak połączenia. Pokazuję ostatnio zapisane posty.', 'Spróbuj ponownie', loadMore);

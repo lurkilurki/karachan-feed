@@ -649,15 +649,38 @@ try {
     await until(`all('.layer').length === 0 && ${kinds} === '${expected}'`);
   }
 
-  // Hiding seen posts leaves out those that were on the screen, and only those.
+  // Seen history records in the background even while hiding is off, so turning Ukryj obejrzane on works retroactively.
+  // Clear history resets both lists without resurrecting them, and empty state offers Pokaż obejrzane.
   const toggleSeen = async () => { await js(`click('Ustawienia')`); await until(`all('.layer').length === 1`); await js(`click('Ukryj obejrzane')`); await js(`click('Zamknij')`); await until(`all('.layer').length === 0`); };
-  await toggleSeen();
+  await js(`localStorage.removeItem('karaSeen')`);
+  await js(`click('Odśwież')`);
   await until(`${kinds} === 'image,text,video,image'`);
   await js(`all('article')[1].scrollIntoView()`);
   await until(`JSON.parse(localStorage.karaSeen || '[]').length === 2`);
-  await js(`click('Odśwież')`);
-  await until(`${kinds} === 'video,image'`);
+  assert.deepEqual(await js(`JSON.parse(localStorage.karaSeen)`), ['s:4', 's:2'], 'compact board:id keys recorded while off');
   await toggleSeen();
+  await until(`${kinds} === 'video,image'`);
+  await js(`all('article')[1].scrollIntoView()`);
+  await until(`JSON.parse(localStorage.karaSeen || '[]').length === 4`);
+  await js(`click('Odśwież')`);
+  await until(`root.textContent.includes('Wszystko tu już widziałeś') && root.textContent.includes('ukryto: 4')`);
+  await js(`click('Pokaż obejrzane')`);
+  await until(`${kinds} === 'image,text,video,image'`);
+  await toggleSeen();
+  await until(`${kinds} === 'image,text,video,image'`);
+  await js(`click('Ustawienia')`);
+  await until(`all('.layer').length === 1`);
+  assert.ok(await js(`root.textContent.includes('Zapamiętano: 4')`), 'clear row shows seen count');
+  await js(`click('Wyczyść historię obejrzanych')`);
+  await until(`JSON.parse(localStorage.karaSeen || '[]').length === 0 && JSON.parse(localStorage.karaRecentSeen || '[]').length === 0`);
+  await js(`click('Zamknij')`);
+  await until(`all('.layer').length === 0 && ${kinds} === 'image,text,video,image'`);
+  // Legacy thread|id entries are converted on read when hiding is enabled.
+  await js(`localStorage.karaSeen = JSON.stringify(['${origin}/s/res/1.html|1'])`);
+  await toggleSeen();
+  await until(`${kinds} === 'image,text,image'`);
+  await toggleSeen();
+  await js(`localStorage.removeItem('karaSeen')`);
   await until(`${kinds} === 'image,text,video,image'`);
 
   // A film keeps its speed after it was unloaded far from the screen.
@@ -679,8 +702,15 @@ try {
   assert.deepEqual(await js(`[all('video')[0].playbackRate, root.querySelector('.feed').scrollTop]`), [1.75, 0], 'a drifting finger keeps the speed and the post');
   await press('touchEnd');
   await until(`all('video')[0].playbackRate === 1 && all('.boost').length === 0`, 20);
+  // A tap right after releasing boost (even with a trusted WebView dblclick) must pause, not favorite the post.
+  await js(`localStorage.removeItem('karaBookmarks')`);
+  await press('touchStart', 300);
+  await press('touchEnd');
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 300, y: 420, button: 'left', clickCount: 2 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 300, y: 420, button: 'left', clickCount: 2 });
   await pause(400);
   assert.equal(await js(`all('.layer').length`), 0, 'a long hold on the right opens no thread');
+  assert.equal(await js(`JSON.parse(localStorage.karaBookmarks || '[]').length`), 0, 'pause tap after boost never favorites');
   for (const [x, ms] of [[300, 620], [90, 1100]]) {
     await press('touchStart', x);
     await pause(ms);
@@ -1043,9 +1073,23 @@ try {
   for (let i = 1; i < firstBoards.length; i++) {
     assert.notEqual(firstBoards[i], firstBoards[i - 1], `adjacent cards should not clump on /${firstBoards[i]}/`);
   }
-  assert.ok((await js(`JSON.parse(localStorage.karaRecentSeen || '[]').length`)) >= firstBatch.length, 'recent seen IDs persisted');
+  // Only cards actually viewed are written to karaRecentSeen (not the whole unviewed batch).
+  await until(`JSON.parse(localStorage.karaRecentSeen || '[]').length === 1`);
+  const viewedFirst = await js(`all('article .text')[0].textContent`);
+  const viewedLast = firstBatch[firstBatch.length - 1];
+  await js(`all('article')[${firstBatch.length - 1}].scrollIntoView()`);
+  await until(`JSON.parse(localStorage.karaRecentSeen || '[]').length >= ${firstBatch.length}`);
   await js(`click('Odśwież')`);
   await until(`all('article').length > 0 && !all('article .text').some(t => ${JSON.stringify(firstBatch)}.includes(t.textContent))`);
+  // Clearing history while on Losowe does not resurrect old karaRecentSeen entries on refresh.
+  await js(`click('Ustawienia')`);
+  await until(`all('.layer').length === 1`);
+  await js(`click('Wyczyść historię obejrzanych')`);
+  await until(`JSON.parse(localStorage.karaRecentSeen || '[]').length === 0`);
+  await js(`click('Zamknij')`);
+  await until(`all('.layer').length === 0 && all('article').length > 0 && JSON.parse(localStorage.karaRecentSeen || '[]').length === 1`);
+  assert.equal(await js(`JSON.parse(localStorage.karaRecentSeen || '[]').length`), 1, 'only the newly viewed card is in recent seen');
+  void viewedFirst; void viewedLast;
   // karaFeedCache is bounded separately from SAVED.
   assert.ok((await js(`JSON.parse(localStorage.karaFeedCache || '{"posts":[]}').posts.length`)) <= 20, 'feed cache stays bounded');
   // Switch back to Wszystko for clean teardown.
@@ -1335,7 +1379,7 @@ try {
   assert.ok(await js(`all('.rail button').find(b => b.textContent === 'Zapis wyłączony').disabled`), 'saving is off without a token');
   await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
-  assert.equal(await js(`all('.action-row').length`), 0, 'no rows that need the bridge');
+  assert.equal(await js(`all('.action-row').filter(r => /Otwieraj linki|Sprawdź aktualizacje/.test(r.textContent)).length`), 0, 'no rows that need the bridge');
   await js(`localStorage.removeItem('testNoToken')`);
   server.removeAllListeners('request');
   server.on('request', prevHandler217);
