@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Roach Dark, used before startup when the device is in dark mode. -->
+    <style name="Theme.KaraFeed" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/roach_dark_bg</item>
+        <item name="android:statusBarColor">@color/roach_dark_bg</item>
+        <item name="android:navigationBarColor">@color/roach_dark_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">#D4A359</item>
+    </style>
+</resources>

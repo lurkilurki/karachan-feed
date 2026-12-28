@@ -63,7 +63,10 @@
   let nsfwMode = 'show';
   let nsfwAsked = false;
   let blurMedia = false;
-  let theme = 'roach'; // the site's own default
+  const SYSTEM_DARK = '@SYSTEM_DARK@';
+  const darkMql = window.matchMedia?.('(prefers-color-scheme: dark)');
+  let systemDark = SYSTEM_DARK === 'true' ? true : SYSTEM_DARK === 'false' ? false : Boolean(darkMql?.matches);
+  let themeMode = 'auto'; // follows system light/dark with Roach / Roach Dark; Stars is optional
   let gayBarChoice = '';
   let storageOk = true;
   try { hideSeen = localStorage.karaHideSeen === '1'; } catch { storageOk = false; }
@@ -77,7 +80,10 @@
     }
     if (localStorage.karaNsfwAsked === '1') nsfwAsked = true;
   } catch { storageOk = false; }
-  try { if (localStorage.karaTheme === 'stars') theme = 'stars'; } catch { storageOk = false; }
+  try {
+    if (['auto', 'roach', 'roach-dark', 'stars'].includes(localStorage.karaTheme)) themeMode = localStorage.karaTheme;
+  } catch { storageOk = false; }
+  const resolveTheme = () => (themeMode === 'auto' ? (systemDark ? 'roach-dark' : 'roach') : themeMode);
   try { blurMedia = localStorage.karaBlurMedia === '1'; } catch { storageOk = false; }
   try {
     if (localStorage.karaGayBar === '1' || localStorage.karaGayBar === '0') gayBarChoice = localStorage.karaGayBar;
@@ -376,7 +382,7 @@
     * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
     /* Nothing can be selected: Android's copy menu would stay on the screen while the feed scrolls. */
     :host { color: var(--fg); font: 16px/1.4 sans-serif; -webkit-user-select: none; user-select: none; }
-    /* Colours and pictures of the site's own styles, /styles/themes/: Roach (its default, 2026-12-28) and Stars (2026-12-26). */
+    /* Colours and pictures of the site's own styles, /styles/themes/: Roach (light + dark following system) and Stars (2026-12-26). */
     :host { --bg: #fffeed; --fg: #835b36; --reply: #835b36; --dim: #6e5237; --solid: #fffdf5f0; --panel: #fffdf5; --line: #d9bfb7; --line-style: solid;
             --mark: #d28c0047; --mark-line: 1px dashed #000; --chip: #fffdf5e6; --green: #789922; --ref: #775533; --ref-line: underline; --accent: #edcf8e; --on-accent: #800000; --on-accent-dim: #6e5237;
             --spoiler-bg: #835b36; --spoiler-open-bg: #f2dca6; --card: #f2deabe6; --card-line: #d4a359;
@@ -388,7 +394,21 @@
             --btn-bg: #fffdf5; --btn-line: #d4a359; --btn-fg: #835b36;
             --item-bg: #d28c001f; --item-line: #d4a35980; --fav-bg: #fbf0d2; --fav-line: #d4a359; --item-fg: #835b36; --item-on-bg: #d28c0047; --item-on-line: #d4a359; --item-on-fg: #800000;
             --confirm-bg: #ff4d6d1f; --shade: #86825d9e; --sheet-line: #d4a359; --head-line: #d9bfb7; --grip: #835b3647; --switch-off: #f3ead2;
-            --art: url(/img/themes/stars_5_2588173d89.png) 0 0 repeat-x, url(/img/themes/mitsuba_1_a033d832ed.png) right bottom no-repeat; }
+            --art: url(/img/themes/stars_5_2588173d89.png) 0 0 repeat-x, url(/img/themes/mitsuba_1_a033d832ed.png) right bottom no-repeat;
+            --art-filter: none; --art-opacity: 1; --art-blend: normal; }
+    :host(.roach-dark) { --bg: #15120e; --fg: #e4d5be; --reply: #e4d5be; --dim: #b39f83; --solid: #1a1611f2; --panel: #1c1712; --line: #46392a; --line-style: solid;
+            --mark: #d4a35933; --mark-line: 1px dashed #d4a359; --chip: #231d16e6; --green: #9cc43a; --ref: #e0b068; --ref-line: underline; --accent: #d4a359; --on-accent: #261708; --on-accent-dim: #4a351c;
+            --spoiler-bg: #5a432b; --spoiler-open-bg: #33281b; --card: #241d15e8; --card-line: #8a6835;
+            --fade: 21, 18, 14; --fade-mid: 0.78; --fade-shadow: 0 1px 3px #000;
+            --meta: #c4b196; --text: #f2e8d8; --link: #e0b068; --off: #d9c5a8;
+            --pill-bg: #3a2d1c; --pill-line: #8a6835; --pill-fg: #f2d69b;
+            --rail-bg: #211b14d9; --rail-line: #d4a3595c; --rail-fg: #efe1cc; --rail-shadow: #00000066;
+            --bar: #17130fe8; --bar-line: #3e3225; --bar-fg: #d6c3a8; --bar-on: #ffe5ad; --bar-mark: #d4a359;
+            --btn-bg: #282118; --btn-line: #755930; --btn-fg: #e8d8c0;
+            --item-bg: #d4a3591a; --item-line: #d4a35940; --fav-bg: #241d15; --fav-line: #755930; --item-fg: #ebe0cf; --item-on-bg: #d4a35933; --item-on-line: #d4a359; --item-on-fg: #ffe5ad;
+            --confirm-bg: #ff4d6d29; --shade: #000000a6; --sheet-line: #6d542e; --head-line: #3e3225; --grip: #d4a35959; --switch-off: #2f261b;
+            --art: url(/img/themes/stars_5_2588173d89.png) 0 0 repeat-x, url(/img/themes/mitsuba_1_a033d832ed.png) right bottom no-repeat;
+            --art-filter: invert(1) hue-rotate(180deg) sepia(0.35) brightness(0.92); --art-opacity: 0.65; --art-blend: lighten; }
     :host(.stars) { --bg: #000; --fg: #ccc; --reply: #ccc; --dim: #99aabb; --solid: #000d; --panel: #000c14; --line: #005e7e; --line-style: dotted;
             --mark: #03454ea6; --mark-line: none; --chip: #00151fe6; --green: #88cc44; --ref: #00e7ff; --ref-line: none; --accent: #005e7e; --on-accent: #fff; --on-accent-dim: #dff2f8;
             --spoiler-bg: #005e7e; --spoiler-open-bg: #00151f; --card: #0000008c; --card-line: #005e7e;
@@ -400,11 +420,14 @@
             --btn-bg: rgba(0, 26, 38, 0.90); --btn-line: rgba(0, 120, 158, 0.55); --btn-fg: #cde6f2;
             --item-bg: rgba(0, 22, 34, 0.72); --item-line: rgba(0, 118, 154, 0.25); --fav-bg: rgba(0, 22, 34, 0.88); --fav-line: rgba(0, 118, 154, 0.36); --item-fg: #eef6fa; --item-on-bg: rgba(0, 94, 126, 0.36); --item-on-line: rgba(0, 200, 255, 0.55); --item-on-fg: #fff;
             --confirm-bg: rgba(34, 10, 18, 0.65); --shade: rgba(0, 0, 0, 0.58); --sheet-line: rgba(0, 120, 158, 0.32); --head-line: rgba(0, 94, 126, 0.42); --grip: rgba(214, 230, 238, 0.28); --switch-off: #0b2430;
-            --art: url(/img/themes/stars_1_79f357b3f7.png) 0 0; }
+            --art: url(/img/themes/stars_1_79f357b3f7.png) 0 0;
+            --art-filter: none; --art-opacity: 1; --art-blend: normal; }
     /* Text posts lie straight on the picture, so they get the site's own post box. */
     .big .caption { padding: 12px; border: 1px var(--line-style, solid) var(--card-line); border-radius: 4px; background: var(--card); }
     button { min-width: 48px; min-height: 48px; padding: 0 12px; border: 0; background: none; color: inherit; font: 600 16px sans-serif; }
-    .feed, .layer { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: var(--art) var(--bg); }
+    .feed, .layer { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: var(--bg); }
+    .feed::before { content: ''; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: -1; pointer-events: none;
+                    background: var(--art); filter: var(--art-filter); opacity: var(--art-opacity); mix-blend-mode: var(--art-blend); }
     .layer { z-index: 10; }
     .feed { overflow-y: scroll; overflow-anchor: none; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; z-index: 0; }
     .feed::-webkit-scrollbar, .media::-webkit-scrollbar, nav::-webkit-scrollbar { display: none; }
@@ -617,10 +640,18 @@
   };
   syncBlur();
   const syncTheme = () => {
-    host.classList.toggle('stars', theme === 'stars');
-    if (hostReady) _host.setTheme(SAVE_TOKEN, theme); // Android's bars and dialogs
+    const active = resolveTheme();
+    host.classList.toggle('stars', active === 'stars');
+    host.classList.toggle('roach-dark', active === 'roach-dark');
+    if (hostReady) _host.setTheme(SAVE_TOKEN, themeMode); // Android's bars and dialogs
   };
   syncTheme();
+  const onSchemeChange = event => {
+    systemDark = Boolean(event.matches);
+    if (themeMode === 'auto') syncTheme();
+  };
+  if (darkMql?.addEventListener) darkMql.addEventListener('change', onSchemeChange);
+  else if (darkMql?.addListener) darkMql.addListener(onSchemeChange);
   // A hold opens a thread under the finger, so the click of its release could land on the new panel. No click comes at all
   // when Android itself saw a long press, so the next touch ends the wait.
   let swallowClick = false;
@@ -2199,8 +2230,16 @@
       row.setAttribute('aria-checked', blurMedia ? 'true' : 'false');
     });
 
-    const themeSeg = makeSeg([['roach', 'Roach'], ['stars', 'Stars']], theme, name => {
-      theme = name;
+    const THEME_DESC = {
+      auto: 'Roach jasny lub ciemny — zależnie od motywu telefonu',
+      roach: 'Roach (jasny)',
+      'roach-dark': 'Roach (ciemny z tym samym tłem)',
+      stars: 'Dodatkowy motyw Stars',
+    };
+    const themeDesc = make('div', { className: 'seg-desc' }, THEME_DESC[themeMode]);
+    const themeSeg = makeSeg([['auto', 'Auto'], ['roach', 'Jasny'], ['roach-dark', 'Ciemny'], ['stars', 'Stars']], themeMode, name => {
+      themeMode = name;
+      themeDesc.textContent = THEME_DESC[name];
       try { localStorage.karaTheme = name; } catch { /* storage off */ }
       syncTheme();
     });
@@ -2220,7 +2259,7 @@
         blurRow,
         make('div', { className: 'note' }, 'Filtr blokuje wybrane działy i oznaczone treści tekstowe; nie skanuje pikseli nieoznaczonych plików. Do pełnej osłony włącz rozmywanie.'),
         make('h3', {}, 'Motyw'),
-        make('div', { className: 'view-pad' }, themeSeg),
+        make('div', { className: 'view-pad' }, themeSeg, themeDesc),
         hostReady ? make('div', { className: 'view-sep' }) : '',
         hostReady ? makeAction('Otwieraj linki karachan.org w tej aplikacji', event => {
           if (event.isTrusted) _host.openLinkSettings(SAVE_TOKEN);

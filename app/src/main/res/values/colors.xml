@@ -3,5 +3,6 @@
     <color name="ic_launcher_background">#FFFFFF</color>
     <!-- Same as the bg variables in feed.js. -->
     <color name="roach_bg">#FFFEED</color>
+    <color name="roach_dark_bg">#15120E</color>
     <color name="stars_bg">#000000</color>
 </resources>

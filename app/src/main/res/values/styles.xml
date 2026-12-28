@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Roach, the default look. The window shown before the app starts always uses this one. -->
+    <!-- Roach (light), the default look in light mode. The window before startup follows values/ vs values-night/. -->
     <style name="Theme.KaraFeed" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/roach_bg</item>
         <item name="android:statusBarColor">@color/roach_bg</item>
@@ -8,6 +8,22 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:colorAccent">#835B36</item>
+    </style>
+    <style name="Theme.KaraFeed.Roach" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/roach_bg</item>
+        <item name="android:statusBarColor">@color/roach_bg</item>
+        <item name="android:navigationBarColor">@color/roach_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">#835B36</item>
+    </style>
+    <style name="Theme.KaraFeed.RoachDark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/roach_dark_bg</item>
+        <item name="android:statusBarColor">@color/roach_dark_bg</item>
+        <item name="android:navigationBarColor">@color/roach_dark_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">#D4A359</item>
     </style>
     <style name="Theme.KaraFeed.Stars" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/stars_bg</item>

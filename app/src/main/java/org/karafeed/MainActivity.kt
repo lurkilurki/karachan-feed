@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.net.Uri
@@ -74,7 +75,7 @@ class MainActivity : Activity() {
     private val updateDownloadCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        if (isStars()) setTheme(R.style.Theme_KaraFeed_Stars)
+        setTheme(themeStyleRes())
         super.onCreate(savedInstanceState)
         // Vertical only. Set before the window is shown, and again if a new link arrives.
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -86,6 +87,7 @@ class MainActivity : Activity() {
         val feedScript = assets.open("feed.js").bufferedReader().use { it.readText() }
             .replace("@SAVE_TOKEN@", if (atDocumentStart) saveToken else "")
             .replace("@RETURNING@", returning)
+            .replace("@SYSTEM_DARK@", isSystemDark().toString())
             .replace("@ORIGINS@", SITE_ORIGINS.joinToString(" "))
         saver = MediaSaver(this, saveToken)
         if (savedInstanceState == null) {
@@ -539,14 +541,33 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun isStars() = prefs.getString("theme", null) == "stars"
+    private fun isSystemDark(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun resolvedTheme(): String = when (prefs.getString("theme", null)) {
+        "stars" -> "stars"
+        "roach-dark" -> "roach-dark"
+        "roach" -> "roach"
+        else -> if (isSystemDark()) "roach-dark" else "roach"
+    }
+
+    private fun themeStyleRes(): Int = when (resolvedTheme()) {
+        "stars" -> R.style.Theme_KaraFeed_Stars
+        "roach-dark" -> R.style.Theme_KaraFeed_RoachDark
+        else -> R.style.Theme_KaraFeed_Roach
+    }
 
     /** Colours the areas around the page: behind the status and navigation bars, and while a page loads. */
     @Suppress("DEPRECATION") // the replacements do not exist on every supported version
     private fun colorBars() {
-        val stars = isStars()
-        setTheme(if (stars) R.style.Theme_KaraFeed_Stars else R.style.Theme_KaraFeed) // for dialogs opened from now on
-        val color = getColor(if (stars) R.color.stars_bg else R.color.roach_bg)
+        val active = resolvedTheme()
+        val isDark = active != "roach"
+        setTheme(themeStyleRes()) // for dialogs opened from now on
+        val color = getColor(when (active) {
+            "stars" -> R.color.stars_bg
+            "roach-dark" -> R.color.roach_dark_bg
+            else -> R.color.roach_bg
+        })
         frame.setBackgroundColor(color)
         web.setBackgroundColor(color)
         window.decorView.setBackgroundColor(color)
@@ -556,14 +577,19 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val darkIcons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            window.insetsController?.setSystemBarsAppearance(if (stars) 0 else darkIcons, darkIcons)
+            window.insetsController?.setSystemBarsAppearance(if (isDark) 0 else darkIcons, darkIcons)
         } else {
             @Suppress("DEPRECATION")
             val darkIcons = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             val others = window.decorView.systemUiVisibility and darkIcons.inv()
             @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = if (stars) others else others or darkIcons
+            window.decorView.systemUiVisibility = if (isDark) others else others or darkIcons
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!webDestroyed) colorBars()
     }
 
     private fun handleBack() {
@@ -617,9 +643,15 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun setTheme(token: String, name: String) {
             if (!valid(token)) return
+            val clean = when (name) {
+                "auto", "roach", "roach-dark", "stars" -> name
+                else -> "auto"
+            }
             runOnUiThread {
-                if (webDestroyed || isFinishing || isDestroyed || isStars() == (name == "stars")) return@runOnUiThread
-                prefs.edit().putString("theme", if (name == "stars") "stars" else "roach").apply()
+                if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
+                val prev = prefs.getString("theme", "auto")
+                if (prev == clean) return@runOnUiThread
+                prefs.edit().putString("theme", clean).apply()
                 colorBars()
             }
         }

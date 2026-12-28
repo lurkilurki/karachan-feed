@@ -508,8 +508,8 @@ try {
   await pause(500);
   assert.ok(await js(`root.textContent.includes('tech 0 0 start')`));
 
-  // Roach is the default look; Settings change it at once, tell Android, and the choice survives a restart.
-  const look = `(() => { const s = getComputedStyle(root.querySelector('.feed')); return [s.backgroundColor, s.backgroundImage]; })()`;
+  // Roach (light + dark following system) is the default look; Stars is the third option. Choice survives a restart.
+  const look = `(() => { const f = getComputedStyle(root.querySelector('.feed')); const b = getComputedStyle(root.querySelector('.feed'), '::before'); return [f.backgroundColor, b.backgroundImage, b.backgroundPosition, b.filter, b.mixBlendMode]; })()`;
   const pickTheme = async name => {
     await js(`click('Ustawienia')`);
     await until(`all('.layer').length === 1`);
@@ -520,20 +520,40 @@ try {
     await js(`click('Zamknij')`);
     await until(`all('.layer').length === 0`);
   };
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await pause(100);
   const roach = await js(look);
   assert.equal(roach[0], 'rgb(255, 254, 237)');
   assert.ok(roach[1].includes('/img/themes/stars_5') && roach[1].includes('/img/themes/mitsuba_1'));
+  assert.equal(roach[3], 'none');
   // Expanded text overlay must fade out to full transparency at its top edge (no hard horizontal seam).
   const openFade = await js(`(() => { const info = root.querySelector('.info'); const had = info.classList.contains('is-open'); info.classList.add('is-open'); const bg = getComputedStyle(info).backgroundImage; if (!had) info.classList.remove('is-open'); return bg; })()`);
   assert.match(openFade, /rgba\(255,\s*254,\s*237,\s*0\)\s*100%\)/, 'Roach expanded overlay fades to transparent');
   await shot('11-roach-feed.png');
+  // In Auto mode, switching system color scheme to dark activates Roach Dark with the exact same art in the same position.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await until(`getComputedStyle(root.querySelector('.feed')).backgroundColor === 'rgb(21, 18, 14)'`);
+  const roachDark = await js(look);
+  assert.equal(roachDark[1], roach[1], 'Roach Dark reuses the exact same roach art URLs');
+  assert.equal(roachDark[2], roach[2], 'Roach Dark keeps the exact same art positions');
+  assert.ok(roachDark[3].includes('invert(') && roachDark[3].includes('hue-rotate('), 'Roach Dark darkens the art via filter');
+  assert.equal(roachDark[4], 'lighten', 'Roach Dark blends art without a rectangle seam');
+  const openFadeDark = await js(`(() => { const info = root.querySelector('.info'); const had = info.classList.contains('is-open'); info.classList.add('is-open'); const bg = getComputedStyle(info).backgroundImage; if (!had) info.classList.remove('is-open'); return bg; })()`);
+  assert.match(openFadeDark, /rgba\(21,\s*18,\s*14,\s*0\)\s*100%\)/, 'Roach Dark expanded overlay fades to transparent');
+  await shot('11-roach-dark-feed.png');
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await until(`getComputedStyle(root.querySelector('.feed')).backgroundColor === 'rgb(255, 254, 237)'`);
+  // Manual override to Roach Dark persists regardless of light system mode.
+  await pickTheme('Ciemny');
+  assert.ok(await js(`hostCalls.some(c => c[0] === 'setTheme' && c[1] === 'roach-dark')`), 'Android is told roach-dark');
+  assert.equal((await js(look))[0], 'rgb(21, 18, 14)');
   await pickTheme('Stars');
-  assert.ok(await js(`hostCalls.some(c => c[0] === 'setTheme' && c[1] === 'stars')`), 'Android is told');
+  assert.ok(await js(`hostCalls.some(c => c[0] === 'setTheme' && c[1] === 'stars')`), 'Android is told stars');
   await js(`window.oldPage = true`);
   await send('Page.navigate', { url: `${origin}/tech/` });
   await until(`!window.oldPage && all('article').length > 0`);
   assert.equal(await js(`getComputedStyle(root.querySelector('.feed')).backgroundColor`), 'rgb(0, 0, 0)');
-  assert.ok(await js(`getComputedStyle(root.querySelector('.feed')).backgroundImage.includes('${origin}/img/themes/stars_1')`));
+  assert.ok(await js(`getComputedStyle(root.querySelector('.feed'), '::before').backgroundImage.includes('${origin}/img/themes/stars_1')`));
   await js(`click('/s/')`);
   await until(`all('article img')[0]?.naturalWidth > 0`);
   await shot('11-stars-feed.png');
@@ -550,8 +570,10 @@ try {
   await shot('13-stars-boards.png');
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
-  await pickTheme('Roach');
+  await pickTheme('Jasny');
   assert.deepEqual(await js(look), roach);
+  await pickTheme('Auto');
+  assert.ok(await js(`hostCalls.some(c => c[0] === 'setTheme' && c[1] === 'auto')`), 'Android is told auto');
   await js(`click('Działy')`);
   await until(`all('.board').length === 36`);
   await shot('13-roach-boards.png');
