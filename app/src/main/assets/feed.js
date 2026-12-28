@@ -1807,6 +1807,11 @@
       button('Zakładki', openBooks)), pullHint);
     let settle;
     feed.el.onscroll = () => { clearTimeout(settle); settle = setTimeout(save, 500); };
+    state.destroy = () => {
+      clearTimeout(settle);
+      more.disconnect();
+      feed.destroy();
+    };
     if (!saved) return loadMore();
     addPosts(saved.posts);
     feed.el.scrollTop = saved.index * feed.el.clientHeight;
