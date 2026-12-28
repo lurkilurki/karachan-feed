@@ -38,7 +38,7 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 - Feed obrazków i wideo z poziomymi karuzelami dla postów z wieloma plikami.
 - Leniwe ładowanie i zwalnianie mediów, żeby długie sesje pozostawały lekkie.
 - Powiększanie obrazków i wideo dwoma palcami.
-- Wbudowane odtwarzanie wideo, przewijanie (scrubbing) oraz prędkości 1×, 1.5× i 2×; dłuższe przytrzymanie prawej połowy ekranu przyspiesza film do 1.5× do puszczenia palca.
+- Wbudowane odtwarzanie wideo, przewijanie (scrubbing) oraz prędkości 1×, 1.5× i 2×; dłuższe przytrzymanie prawej połowy ekranu przyspiesza film do 1.75× do puszczenia palca.
 - Zapisywanie jednego lub wszystkich plików z posta do galerii Androida, z postępem i wykrywaniem duplikatów (w obrębie plików zapisanych przez bieżącą instalację — scoped storage).
 
 ### Zachowanie aplikacji

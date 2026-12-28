@@ -672,11 +672,11 @@ try {
   await js(`(() => { const v = all('video')[0]; v.defaultPlaybackRate = v.playbackRate = 1; Object.defineProperty(v, 'paused', { configurable: true, value: false }); })()`);
   const press = (type, x, y = 420) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 0 }] });
   await press('touchStart', 300);
-  await until(`all('video')[0].playbackRate === 1.5 && all('.boost').length === 1`, 30);
+  await until(`all('video')[0].playbackRate === 1.75 && all('.boost').length === 1`, 30);
   await shot('16-boost.png');
   await press('touchMove', 300, 300);
   await press('touchMove', 300, 200);
-  assert.deepEqual(await js(`[all('video')[0].playbackRate, root.querySelector('.feed').scrollTop]`), [1.5, 0], 'a drifting finger keeps the speed and the post');
+  assert.deepEqual(await js(`[all('video')[0].playbackRate, root.querySelector('.feed').scrollTop]`), [1.75, 0], 'a drifting finger keeps the speed and the post');
   await press('touchEnd');
   await until(`all('video')[0].playbackRate === 1 && all('.boost').length === 0`, 20);
   await pause(400);

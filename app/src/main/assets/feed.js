@@ -1175,7 +1175,7 @@
         lastTap = null;
         swallowClick = true; // the click of the release would pause the film
         boosted = film;
-        film.playbackRate = Math.max(1.5, film.defaultPlaybackRate);
+        film.playbackRate = Math.max(1.75, film.defaultPlaybackRate);
         buzz();
         el.append(make('div', { className: 'dots boost' }, `${String(film.playbackRate).replace('.', ',')}×`));
       };
