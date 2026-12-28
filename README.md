@@ -1,92 +1,92 @@
 # Karachan
 
-Karachan is an Android client for [karachan.org](https://karachan.org). It replaces the site's board pages with a focused, full-screen feed while keeping the site's threads and media accessible.
+Karachan to klient Android dla [karachan.org](https://karachan.org). Zastępuje strony działów pełnoekranowym, pionowym feedem, zachowując dostęp do wątków i multimediów.
 
-## Download
+## Pobieranie
 
-Official signed APKs are published on [GitHub Releases](https://github.com/lurkilurki/karachan-feed/releases/latest).
+Oficjalne, podpisane pliki APK są publikowane w [GitHub Releases](https://github.com/lurkilurki/karachan-feed/releases/latest).
 
-Verify downloads against the official signing certificate (`CN=Karachan`):
+Weryfikuj pobrane pliki względem oficjalnego certyfikatu podpisu (`CN=Karachan`):
 
 - **Cert SHA-256:** `d820955a1844683932131207f7dc13e6d1fd2764a9dfe55bee9d81d42546b676`
-- **APK SHA-256** is listed on each release page.
+- **APK SHA-256** jest podawany na stronie każdego wydania.
 
-## How it works
+## Jak to działa
 
-The app is intentionally small and has three main parts:
+Aplikacja jest celowo mała i składa się z trzech głównych części:
 
-- **Android host** — `MainActivity.kt` owns the WebView, portrait orientation, system UI, deep links, lifecycle handling, back navigation, and the token-protected native actions.
-- **Feed UI** — `app/src/main/assets/feed.js` runs on the supported Karachan origins. It reads the site's HTML, builds the feed inside a Shadow DOM, and fetches additional board pages and thread pages as needed.
-- **Media saving** — `MediaSaver.kt` streams downloaded files into Android's MediaStore. It limits file size and concurrent saves, sanitizes names, checks file signatures, and removes incomplete files.
+- **Host Android** — `MainActivity.kt` zarządza WebView, pionową orientacją ekranu, paskami systemowymi, deep linkami, cyklem życia aplikacji, nawigacją wstecz oraz akcjami natywnymi chronionymi tokenem.
+- **UI feedu** — `app/src/main/assets/feed.js` działa na obsługiwanych originach Karachana. Odczytuje HTML strony, buduje feed w Shadow DOM i w razie potrzeby pobiera kolejne strony działów oraz wątków.
+- **Zapisywanie mediów** — `MediaSaver.kt` strumieniuje pobrane pliki do Android MediaStore. Ogranicza rozmiar i liczbę równoczesnych zapisów, sanityzuje nazwy, sprawdza sygnatury plików (magic bytes) i usuwa niekompletne pliki.
 
-The app starts at `/s/`. A newly launched session opens the random feed; returning to an existing session restores the saved board and reading position. Board and thread links from outside the app are accepted only for `karachan.org` and `www.karachan.org`.
+Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót do istniejącej sesji przywraca zapisany dział, pozycję i otwarty wątek. Zewnętrzne linki do działów i wątków są akceptowane wyłącznie dla `karachan.org` i `www.karachan.org`.
 
-## Features
+## Funkcje
 
-### Reading and navigation
-- Full-screen, one-post-at-a-time vertical feed with a short custom swipe animation.
-- Pull-to-refresh from the first post.
-- Board directory with search and balanced random posts sampled without replacement across boards and pages, with cross-refresh repeat protection and media-URL deduplication.
-- Thread panel with quote navigation, newest/oldest sorting, and a full-screen media viewer.
-- Bookmarks stored locally (up to 100).
-- Saved reading position (with thread state) and a bounded offline feed cache (up to 20 posts).
-- Optional hiding of previously seen posts, plus compact recent-seen repeat protection (up to 1,200 IDs) in `Losowe` (reset by **Losuj od nowa**).
-- View filters (`Wszystko`, `Obrazki`, `Wideo`, `Tekst`) with the active filter and current mode (`Losowe` vs board) clearly marked.
+### Czytanie i nawigacja
+- Pełnoekranowy, pionowy feed (jeden post na ekran) z krótką, własną animacją przewijania.
+- Odświeżanie przez pociągnięcie w dół z pierwszego posta.
+- Lista działów z wyszukiwarką oraz zrównoważony tryb **Losowe** (tasowanie bez zwracania po działach i stronach, z ochroną przed powtórkami i deduplikacją URL mediów).
+- Panel wątku z nawigacją po cytowaniach, sortowaniem od najnowszych/najstarszych i pełnoekranową przeglądarką mediów.
+- Zakładki zapisywane lokalnie (do 100).
+- Zapisywanie pozycji czytania (wraz ze stanem otwartego wątku) i ograniczony cache offline feedu (do 20 postów).
+- Opcjonalne ukrywanie wcześniej obejrzanych postów oraz kompaktowa ochrona przed powtórkami (do 1 200 ID) w `Losowe` (resetowana przez **Losuj od nowa**).
+- Filtry widoku (`Wszystko`, `Obrazki`, `Wideo`, `Tekst`) z wyraźnie zaznaczonym aktywnym filtrem i bieżącym trybem (`Losowe` vs dział).
 
-### Media
-- Image and video feeds with horizontal carousels for posts containing multiple files.
-- Lazy media loading and unloading to keep long sessions lighter.
-- Two-finger image/video zoom.
-- Inline video playback, scrubbing, and playback speeds of 1×, 1.5×, and 2×.
-- Saving one file or all files from a post to the Android gallery, with progress and duplicate checks.
-- Share and copy actions for post links and text.
+### Multimedia
+- Feed obrazków i wideo z poziomymi karuzelami dla postów z wieloma plikami.
+- Leniwe ładowanie i zwalnianie mediów, żeby długie sesje pozostawały lekkie.
+- Powiększanie obrazków i wideo dwoma palcami.
+- Wbudowane odtwarzanie wideo, przewijanie (scrubbing) oraz prędkości 1×, 1.5× i 2×.
+- Zapisywanie jednego lub wszystkich plików z posta do galerii Androida, z postępem i wykrywaniem duplikatów.
+- Udostępnianie linków i kopiowanie treści postów.
 
-### App behavior
-- Single Stars theme, portrait orientation, and Android back-button integration.
-- Terms acceptance and recovery from the site's browser/anti-bot check.
-- External main-frame navigation opens outside the app; the supported Karachan HTTPS origins are the only origins where the feed UI is injected.
-- WebView file/content access and mixed content are disabled, Safe Browsing is enabled, and native bridge calls require a per-launch token.
+### Zachowanie aplikacji
+- Jeden motyw (Stars), pionowa orientacja i integracja z przyciskiem Wstecz w Androidzie.
+- Obsługa akceptacji regulaminu i odzyskiwania po wygaśnięciu sprawdzania przeglądarki / anti-bot.
+- Zewnętrzne nawigacje w głównej ramce otwierają się poza aplikacją; UI feedu jest wstrzykiwane wyłącznie na obsługiwanych originach HTTPS Karachana.
+- Dostęp WebView do plików/content URI i mixed content są wyłączone, Safe Browsing jest włączony, a wywołania mostków natywnych wymagają tokena generowanego przy każdym uruchomieniu.
 
-## Build
+## Budowanie
 
-Requirements: JDK 21, Android SDK Platform 36, and the Android SDK build tools available to Gradle.
+Wymagania: JDK 21, Android SDK Platform 36 oraz Android SDK build tools dostępne dla Gradle.
 
 ```sh
 ./gradlew --no-daemon assembleDebug
 ```
 
-The debug APK is written to `app/build/outputs/apk/debug/`.
+Plik debug APK trafia do `app/build/outputs/apk/debug/`.
 
-For a signed release build, configure these Gradle properties or environment variables:
+Aby zbudować podpisane wydanie release, ustaw właściwości Gradle lub zmienne środowiskowe:
 
 - `RELEASE_STORE_FILE`
 - `RELEASE_STORE_PASSWORD`
 - `RELEASE_KEY_ALIAS`
 - `RELEASE_KEY_PASSWORD`
 
-Without them, the release build is signed with the local debug key, which is fine for installing it on your own phone but not for distributing it.
+Bez nich build release jest podpisywany lokalnym kluczem debug, co wystarcza do instalacji na własnym telefonie, ale nie do publicznej dystrybucji.
 
-## Regression tests
+## Testy regresyjne
 
-The feed regression suite runs the actual `feed.js` in headless Chrome against a local, synthetic board. It covers feed parsing and rendering, navigation and history, touch gestures, media lazy-loading, save/share bridge behavior, offline recovery, bookmarks, filters, hiding seen posts, video speed, thread and page links, returning to the saved place after a link, an expired browser check or a restart, balanced `Losowe` shuffling/filtering/interleaving, cross-refresh repeat protection, bounded cache storage, multi-file viewer slide alignment, and previously fixed regressions. Android handing a link over from another app is not covered.
+Zestaw testów uruchamia faktyczny plik `feed.js` w headless Chrome na lokalnym, syntetycznym dziale. Sprawdza parsowanie i renderowanie feedu, nawigację i historię, gesty dotykowe, leniwe ładowanie mediów, mostki zapisywania/udostępniania, tryb offline, zakładki, filtry, ukrywanie obejrzanych postów, prędkość wideo, linki do wątków i stron, powrót do zapisanej pozycji po linku, wygaśnięciu sprawdzenia przeglądarki lub restarcie, zrównoważone losowanie/filtrowanie/mieszanie w `Losowe`, ochronę przed powtórkami po odświeżeniu, ograniczony rozmiar cache, wyrównanie slajdów w przeglądarce wieloplikowej oraz wcześniej naprawione błędy. Przekazywanie linków z innych aplikacji na Androidzie nie jest objęte testem.
 
-Requirements: Node.js 22 or newer and Chrome/Chromium.
+Wymagania: Node.js 22 lub nowszy oraz Chrome/Chromium.
 
 ```sh
 CHROME=/path/to/chrome node test/feed.test.mjs
 ```
 
-The test has no npm dependencies. It uses Node's built-in test/runtime modules and the browser's remote debugging protocol.
+Testy nie mają żadnych zależności npm — korzystają z wbudowanych modułów Node i protokołu Chrome DevTools.
 
-GitHub Actions runs the browser regression suite and builds the debug and release APKs on every push. The browser suite tests the JavaScript feed; the Android job compiles the native app. Native MediaStore behavior still needs device-level verification.
+GitHub Actions uruchamia testy przeglądarkowe oraz buduje pliki APK debug i release przy każdym pushu. Zadanie przeglądarkowe testuje feed w JavaScript, a zadanie Android kompiluje aplikację natywną. Natywne działanie MediaStore wymaga weryfikacji na urządzeniu.
 
-## Security and privacy
+## Bezpieczeństwo i prywatność
 
-- **No backend or telemetry**: the app connects directly to `https://karachan.org` / `https://www.karachan.org` inside an Android WebView, disables WebView usage metrics, and disables Android backups.
-- **Native bridge isolation**: `KaraSaver` and `KaraHost` require a per-launch random token injected only at document start; file saves validate extensions (no SVG), magic bytes, filename characters, size, and concurrency in native code.
-- **WebView `localStorage`**: bookmarks, saved reading position, and seen-post history live in WebView `localStorage` for `karachan.org`, which same-origin site scripts can read or clear (they cannot access the native bridges or gallery files).
-- **Official builds**: only download APKs from [GitHub Releases](https://github.com/lurkilurki/karachan-feed/releases), signed with the private release keystore (kept outside this repository). Verify the APK SHA-256 and signing certificate fingerprint listed under **Download**.
+- **Brak backendu i telemetrii**: aplikacja łączy się bezpośrednio z `https://karachan.org` / `https://www.karachan.org` w Android WebView, wyłącza statystyki użycia WebView oraz wyłącza backupy Androida.
+- **Izolacja mostków natywnych**: `KaraSaver` i `KaraHost` wymagają losowego tokena generowanego przy każdym uruchomieniu i wstrzykiwanego wyłącznie w momencie startu dokumentu (`DOCUMENT_START_SCRIPT`); zapis plików weryfikuje rozszerzenia (bez SVG), magic bytes, znaki w nazwie, rozmiar i limit równoczesnych zapisów po stronie natywnej.
+- **`localStorage` w WebView**: zakładki, zapisana pozycja czytania i historia obejrzanych postów są trzymane w `localStorage` dla `karachan.org`, więc skrypty z samego origina strony mogą je odczytać lub wyczyścić (nie mają natomiast dostępu do mostków natywnych ani plików w galerii).
+- **Oficjalne wydania**: pobieraj APK wyłącznie z [GitHub Releases](https://github.com/lurkilurki/karachan-feed/releases), podpisane prywatnym kluczem release (trzymanym poza repozytorium). Zweryfikuj `SHA-256` pliku APK oraz odcisk certyfikatu podany w sekcji **Pobieranie**.
 
-## License
+## Licencja
 
-Released under the [GNU General Public License v3.0](LICENSE).
+Udostępniane na licencji [GNU General Public License v3.0](LICENSE).
