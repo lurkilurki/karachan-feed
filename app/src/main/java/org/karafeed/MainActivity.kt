@@ -459,7 +459,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        web.onPause()
+        if (!webDestroyed) web.onPause()
         // Cookies are written lazily; this keeps the accepted terms and browser check for the next launch.
         CookieManager.getInstance().flush()
         super.onPause()
@@ -468,7 +468,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        web.onResume()
+        if (!webDestroyed) web.onResume()
     }
 
     override fun onDestroy() {
@@ -483,9 +483,11 @@ class MainActivity : Activity() {
         updateDialog?.dismiss()
         updateDialog = null
         saver.abandon()
-        webDestroyed = true
-        frame.removeView(web)
-        web.destroy()
+        if (!webDestroyed) {
+            webDestroyed = true
+            frame.removeView(web)
+            web.destroy()
+        }
         super.onDestroy()
     }
 

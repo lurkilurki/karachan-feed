@@ -50,7 +50,7 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 
 ## Budowanie
 
-Wymagania: JDK 21, Android SDK Platform 36 oraz Android SDK build tools dostępne dla Gradle.
+Wymagania: JDK 21, Android SDK Platform 36 oraz Android SDK build tools dostępne dla Gradle. Do działania aplikacji na telefonie wymagany jest Android 10+ (API 29) z aktualnym **Android System WebView** (Chromium 80+; starsze WebView bez `DOCUMENT_START_SCRIPT` działają z wyłączonym zapisywaniem mediów).
 
 ```sh
 ./gradlew --no-daemon assembleDebug
