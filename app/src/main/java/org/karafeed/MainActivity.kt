@@ -62,8 +62,7 @@ class MainActivity : Activity() {
     private var updateDialog: AlertDialog? = null
     private var backCallback: OnBackInvokedCallback? = null
     private var webDestroyed = false
-    @Volatile
-    private var updateCheckRunning = false
+    private val updateCheckRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,6 +78,12 @@ class MainActivity : Activity() {
             .replace("@RETURNING@", returning)
             .replace("@ORIGINS@", SITE_ORIGINS.joinToString(" "))
         saver = MediaSaver(this, saveToken)
+        if (savedInstanceState == null) {
+            Thread({ saver.cleanupOrphans() }, "kara-media-cleanup").apply {
+                isDaemon = true
+                start()
+            }
+        }
 
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -207,18 +212,17 @@ class MainActivity : Activity() {
 
     private fun checkForUpdates(manual: Boolean) {
         val currentVersion = currentVersionName() ?: return
-        if (updateCheckRunning) {
+        if (!updateCheckRunning.compareAndSet(false, true)) {
             if (manual) Toast.makeText(this, "Sprawdzam aktualizacje…", Toast.LENGTH_SHORT).show()
             return
         }
-        updateCheckRunning = true
         if (manual) Toast.makeText(this, "Sprawdzam aktualizacje…", Toast.LENGTH_SHORT).show()
         val appPrefs = prefs
         Thread({
             val result = try {
                 UpdateChecker.check(appPrefs, currentVersion, force = manual)
             } finally {
-                updateCheckRunning = false
+                updateCheckRunning.set(false)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread

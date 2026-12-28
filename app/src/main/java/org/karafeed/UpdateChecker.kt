@@ -153,7 +153,6 @@ object UpdateChecker {
                     UpdateCheckResult.UpToDate(current)
                 }
             }
-            if (code == HttpURLConnection.HTTP_NOT_FOUND) return UpdateCheckResult.UpToDate(current)
             UpdateCheckResult.Failed("HTTP $code")
         } catch (_: Exception) {
             UpdateCheckResult.Failed("brak połączenia")

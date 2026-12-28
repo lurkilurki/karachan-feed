@@ -259,6 +259,37 @@ class MediaSaver(context: Context, initialToken: String) {
         return published
     }
 
+    /** Deletes orphaned IS_PENDING rows left behind if Android killed the process mid-download. */
+    fun cleanupOrphans() {
+        val targets = listOf(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to IMAGE_FOLDER,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to VIDEO_FOLDER,
+        )
+        for ((collection, folder) in targets) {
+            val staleUris = ArrayList<Uri>()
+            try {
+                resolver.query(
+                    collection,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 1",
+                    arrayOf(folder),
+                    null,
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                    while (idCol >= 0 && cursor.moveToNext()) {
+                        staleUris.add(android.content.ContentUris.withAppendedId(collection, cursor.getLong(idCol)))
+                    }
+                }
+            } catch (_: Exception) {
+                continue
+            }
+            val activeUris = synchronized(lock) { items.values.map { it.uri }.toSet() }
+            for (uri in staleUris) {
+                if (uri !in activeUris) delete(uri)
+            }
+        }
+    }
+
     /** Cancels in-flight downloads when navigating away without permanently disabling future saves. */
     fun cancelActive() {
         val pending = synchronized(lock) {

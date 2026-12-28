@@ -63,6 +63,23 @@
     if (['all', 'image', 'video', 'text'].includes(localStorage.karaFilter)) feedFilter = localStorage.karaFilter;
   } catch { /* storage off */ }
 
+  const getSession = key => {
+    try { return sessionStorage.getItem(key) || ''; } catch { return ''; }
+  };
+  const setSession = (key, value) => {
+    try { sessionStorage.setItem(key, value); } catch { /* storage off */ }
+  };
+  const removeSession = key => {
+    try { sessionStorage.removeItem(key); } catch { /* storage off */ }
+  };
+
+  // One-shot escape hatch when the user tapped "Pokaż zwykłą stronę" after the feed had cleared document.body.
+  if (getSession('karaSkipFeed') === '1') {
+    removeSession('karaSkipFeed');
+    globalThis[Symbol.for('karaFeedActive')] = true;
+    return;
+  }
+
   // 2.6 kept a list of saved files here, where the site's scripts could read it.
   try { localStorage.removeItem('karaSavedUrls'); } catch { /* storage off */ }
 
@@ -1158,8 +1175,15 @@
     const item = viewer.el.children[startIdx];
     item.scrollIntoView();
     const media = item.querySelector('.media');
+    let alignTries = 0;
     const alignSlide = () => {
-      if (media && media.clientWidth) media.scrollLeft = fileIdx * media.clientWidth;
+      if (!layer.isConnected) return;
+      if (media && media.clientWidth) {
+        media.scrollLeft = fileIdx * media.clientWidth;
+      } else if (++alignTries < 5) {
+        requestAnimationFrame(alignSlide);
+        return;
+      }
       if (layer.dataset.aligning) {
         delete layer.dataset.aligning;
         playVisible();
@@ -1174,7 +1198,7 @@
   const SAVED = 'karaFeedPlace3';
   const KEEP_MS = 12 * 60 * 60 * 1000;
   // A fresh start opens random posts. Coming back after Android stopped the app, or a reload, returns to the same post.
-  const returning = '@RETURNING@' === 'true' || Boolean(sessionStorage.karaBoard);
+  const returning = '@RETURNING@' === 'true' || Boolean(getSession('karaBoard'));
 
   function sanitizeSavedPost(raw) {
     if (!raw || typeof raw !== 'object' || !Array.isArray(raw.files)) return null;
@@ -1671,7 +1695,7 @@
     }
 
     function addPosts(posts) {
-      sessionStorage.karaBoard = board;
+      setSession('karaBoard', board);
       const top = feed.el.scrollTop;
       const waiting = top > status.offsetTop - feed.el.clientHeight;
       // Scroll snapping sticks to the card on screen. Reusing the loading card would drag the reader to the new end,
@@ -1782,15 +1806,20 @@
         // A 403 here usually means the browser check expired; a real page load shows it again.
         // Without a connection a page load would only replace the app with the browser's error page.
         const reload = () => {
-          sessionStorage.karaBoard = board;
+          setSession('karaBoard', board);
           if (save()) { location.replace('/s/'); return; } // any other address would open as a link, from its first post
           try { localStorage.removeItem(SAVED); } catch {}
           location.replace(base);
         };
+        const showPlainSite = () => {
+          if (document.body?.childNodes.length) { host.remove(); return; }
+          setSession('karaSkipFeed', '1');
+          location.reload();
+        };
         if (error.status >= 500) {
           replace(status, message(`Serwer karachan.org zwrócił błąd (${error.message}).`,
             button('Wczytaj ponownie', reload, 'primary'),
-            button('Pokaż zwykłą stronę', () => host.remove())));
+            button('Pokaż zwykłą stronę', showPlainSite)));
           return;
         }
         say(error.status ? `Nie udało się wczytać postów (${error.message}).` : 'Brak połączenia z serwerem.',
@@ -1915,7 +1944,7 @@
     const open = () => {
       const saved = savedPlace();
       history.replaceState({ layer: 0 }, ''); // a reload may have kept the state of a layer that no longer exists
-      const storedBoard = sessionStorage.karaBoard;
+      const storedBoard = getSession('karaBoard');
       const board = openedBoard || (isBoardName(storedBoard) ? storedBoard : RANDOM);
       const usable = boardPage || (!openedBoard && isIndexDoc);
       const doc = !saved && usable && board === pathBoard && document.querySelector(POST) ? document.cloneNode(true) : null;
@@ -1931,8 +1960,8 @@
       const problem = await fileProblem();
       if (problem) {
         // One automatic reload, because the site may need a fresh page after its cookies are set.
-        if (!sessionStorage.karaReloaded) {
-          sessionStorage.karaReloaded = '1';
+        if (!getSession('karaReloaded')) {
+          setSession('karaReloaded', '1');
           location.reload();
           return;
         }
@@ -1942,7 +1971,7 @@
           button('Pokaż feed mimo to', open)));
         return;
       }
-      sessionStorage.removeItem('karaReloaded');
+      removeSession('karaReloaded');
       await open();
       // Drops the site's own page so it stops loading files behind the feed.
       // Without any thumbnail nothing proved that its script has finished, so the page stays.

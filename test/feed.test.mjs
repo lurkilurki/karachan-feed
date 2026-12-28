@@ -855,7 +855,18 @@ try {
   await until(`root.textContent.includes('HTTP 502') && root.textContent.includes('Pokaż zwykłą stronę')`);
   await js(`(() => { window.oldPage = true; click('Wczytaj ponownie'); })()`);
   await until(`!window.oldPage && root.textContent.includes('HTTP 502')`);
+  // "Pokaż zwykłą stronę" after document.body was cleared reloads the plain site without mounting the feed once.
+  const rawEval = async expression => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.value;
+  await js(`(() => { document.body.textContent = ''; window.oldPage = true; click('Pokaż zwykłą stronę'); })()`);
+  for (let i = 0; i < 120; i++) {
+    if (await rawEval(`!window.oldPage && document.body?.textContent.length > 0`).catch(() => false)) break;
+    await pause(100);
+  }
+  assert.equal(await rawEval(`[...document.documentElement.children].some(el => el.shadowRoot)`), false, 'plain site shown without feed overlay');
+  // Navigating again mounts the feed normally (one-shot escape hatch cleared).
   brokenBoard = false;
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`all('article').length > 0`);
   // Random mode shows the boards that answered and does not wait for one that never does.
   for (let i = 0; i < 3; i++) {
     hangNext = true;

@@ -13,7 +13,7 @@ Weryfikuj pobrane pliki względem oficjalnego certyfikatu podpisu (`CN=Karachan`
 
 ## Jak to działa
 
-Aplikacja jest celowo mała i składa się z trzech głównych części:
+Aplikacja jest celowo mała i składa się z czterech głównych części:
 
 - **Host Android** — `MainActivity.kt` zarządza WebView, pionową orientacją ekranu, paskami systemowymi, deep linkami, cyklem życia aplikacji, nawigacją wstecz oraz akcjami natywnymi chronionymi tokenem.
 - **UI feedu** — `app/src/main/assets/feed.js` działa na obsługiwanych originach Karachana. Odczytuje HTML strony, buduje feed w Shadow DOM i w razie potrzeby pobiera kolejne strony działów oraz wątków.
@@ -39,7 +39,7 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 - Leniwe ładowanie i zwalnianie mediów, żeby długie sesje pozostawały lekkie.
 - Powiększanie obrazków i wideo dwoma palcami.
 - Wbudowane odtwarzanie wideo, przewijanie (scrubbing) oraz prędkości 1×, 1.5× i 2×.
-- Zapisywanie jednego lub wszystkich plików z posta do galerii Androida, z postępem i wykrywaniem duplikatów.
+- Zapisywanie jednego lub wszystkich plików z posta do galerii Androida, z postępem i wykrywaniem duplikatów (w obrębie plików zapisanych przez bieżącą instalację — scoped storage).
 - Udostępnianie linków i kopiowanie treści postów.
 
 ### Zachowanie aplikacji
