@@ -85,7 +85,7 @@ CHROME=/path/to/chrome node test/feed.test.mjs
 
 Testy nie mają żadnych zależności npm — korzystają z wbudowanych modułów Node i protokołu Chrome DevTools.
 
-GitHub Actions uruchamia testy przeglądarkowe oraz buduje pliki APK debug i release przy każdym pushu. Zadanie przeglądarkowe testuje feed w JavaScript, a zadanie Android kompiluje aplikację natywną. Natywne działanie MediaStore wymaga weryfikacji na urządzeniu.
+GitHub Actions uruchamia testy przeglądarkowe, testy jednostkowe Kotlin (`testDebugUnitTest`) oraz buduje pliki APK debug i release przy każdym pushu i pull requeście. Zadanie przeglądarkowe testuje feed w JavaScript, testy jednostkowe sprawdzają logikę `UpdateChecker` i helpery `MediaSaver`, a zadanie Android kompiluje aplikację natywną. Natywne działanie MediaStore wymaga weryfikacji na urządzeniu.
 
 ## Bezpieczeństwo i prywatność
 

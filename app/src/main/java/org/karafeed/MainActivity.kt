@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private var errorDialog: AlertDialog? = null
     private var updateDialog: AlertDialog? = null
     private var backCallback: OnBackInvokedCallback? = null
+    private var webDestroyed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,6 +140,7 @@ class MainActivity : Activity() {
                 }
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    webDestroyed = true
                     frame.removeView(view)
                     view.destroy()
                     if (shouldThrottleRendererRecreate(detail.didCrash())) {
@@ -256,6 +258,8 @@ class MainActivity : Activity() {
 
     private fun showLoadError(view: WebView, retryUrl: String, reason: CharSequence) {
         if (isFinishing || isDestroyed || errorDialog?.isShowing == true) return
+        updateDialog?.dismiss()
+        updateDialog = null
         errorDialog = AlertDialog.Builder(this)
             .setMessage("Nie udało się połączyć z karachan.org ($reason).")
             .setPositiveButton("Spróbuj ponownie") { _, _ ->
@@ -325,6 +329,10 @@ class MainActivity : Activity() {
     }
 
     private fun handleBack() {
+        if (webDestroyed) {
+            moveTaskToBack(true)
+            return
+        }
         when {
             web.canGoBack() -> web.goBack()
             // WebView skips a panel that opened without a touch, such as the thread of a link; the page can still close it.
@@ -445,6 +453,7 @@ class MainActivity : Activity() {
         updateDialog?.dismiss()
         updateDialog = null
         saver.abandon()
+        webDestroyed = true
         frame.removeView(web)
         web.destroy()
         super.onDestroy()

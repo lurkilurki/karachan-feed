@@ -1773,6 +1773,12 @@
           try { localStorage.removeItem(SAVED); } catch {}
           location.replace(base);
         };
+        if (error.status >= 500) {
+          replace(status, message(`Serwer karachan.org zwrócił błąd (${error.message}).`,
+            button('Wczytaj ponownie', reload, 'primary'),
+            button('Pokaż zwykłą stronę', () => host.remove())));
+          return;
+        }
         say(error.status ? `Nie udało się wczytać postów (${error.message}).` : 'Brak połączenia z serwerem.',
           'Wczytaj ponownie', error.status ? reload : loadMore);
       } finally {

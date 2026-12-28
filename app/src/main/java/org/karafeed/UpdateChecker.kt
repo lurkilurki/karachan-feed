@@ -28,6 +28,7 @@ object UpdateChecker {
     private const val KEY_SKIPPED_VERSION = "update_skipped_version"
 
     private val VERSION_PATTERN = Regex("^(\\d+(?:\\.\\d+){0,3})$")
+    private val RELEASE_PATH_PATTERN = Regex("^/$REPO_PATH/releases/(?:latest|tag/[A-Za-z0-9._-]+)$")
 
     fun normalizeVersion(raw: String?): String? {
         val cleaned = raw?.trim()?.removePrefix("v")?.removePrefix("V") ?: return null
@@ -48,14 +49,16 @@ object UpdateChecker {
     }
 
     fun isAllowedReleaseUrl(raw: String?): Boolean {
-        if (raw.isNullOrBlank()) return false
+        if (raw.isNullOrBlank() || raw.contains("..") || raw.contains('\\')) return false
+        if (raw.contains("%2e", ignoreCase = true) || raw.contains("%5c", ignoreCase = true)) return false
         return try {
             val uri = URI(raw)
+            val path = uri.rawPath ?: return false
             uri.scheme?.lowercase(Locale.ROOT) == "https" &&
                 uri.userInfo == null &&
                 (uri.port == -1 || uri.port == 443) &&
                 uri.host?.lowercase(Locale.ROOT) == "github.com" &&
-                raw.startsWith(RELEASES_PREFIX, ignoreCase = false)
+                RELEASE_PATH_PATTERN.matches(path)
         } catch (_: Exception) {
             false
         }

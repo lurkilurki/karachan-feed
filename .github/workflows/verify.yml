@@ -1,6 +1,8 @@
 name: Verify
 
-on: push
+on:
+  push:
+  pull_request:
 
 permissions:
   contents: read
@@ -34,4 +36,4 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
-      - run: ./gradlew --no-daemon assembleDebug assembleRelease
+      - run: ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease

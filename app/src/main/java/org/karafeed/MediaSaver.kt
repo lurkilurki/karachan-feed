@@ -27,13 +27,16 @@ class MediaSaver(context: Context, initialToken: String) {
         var headerChecked: Boolean = false
         var closed: Boolean = false
         var rejected: Boolean = false // once refused, nothing more is written and the file is deleted
+        var detectedMime: String? = null
     }
 
-    private companion object {
+    internal companion object {
         const val MAX_FILE_BYTES = 150L * 1024L * 1024L
         const val MAX_CONCURRENT = 10
         const val MAX_BASE64_CHUNK_LEN = 262_144
         const val MAX_BASE_NAME_LEN = 80
+        const val IMAGE_FOLDER = "Pictures/KaraFeed/"
+        const val VIDEO_FOLDER = "Movies/KaraFeed/"
 
         val MIME_ALLOWLIST = mapOf(
             "jpg" to "image/jpeg",
@@ -49,6 +52,43 @@ class MediaSaver(context: Context, initialToken: String) {
             "mov" to "video/quicktime",
             "ogv" to "video/ogg",
         )
+
+        internal fun sanitizeFileName(raw: String): Pair<String, String>? {
+            val base = raw.trim().replace(Regex("[^\\w.-]"), "_")
+            if (base.isEmpty() || base.startsWith(".") || base.contains("..")) return null
+            val dot = base.lastIndexOf('.')
+            if (dot <= 0 || dot == base.length - 1) return null
+            val ext = base.substring(dot + 1).lowercase(Locale.ROOT)
+            if (!MIME_ALLOWLIST.containsKey(ext)) return null
+            val stem = base.substring(0, dot).trim('.', '-', '_').take(MAX_BASE_NAME_LEN).ifEmpty { "media" }
+            return "$stem.$ext" to ext
+        }
+
+        internal fun matchesMagic(ext: String, h: ByteArray, len: Int): Boolean {
+            fun ascii(offset: Int, s: String): Boolean {
+                if (len < offset + s.length) return false
+                for (i in s.indices) if (h[offset + i] != s[i].code.toByte()) return false
+                return true
+            }
+            return when (ext) {
+                "jpg", "jpeg" -> len >= 3 && (h[0].toInt() and 0xFF) == 0xFF && (h[1].toInt() and 0xFF) == 0xD8 && (h[2].toInt() and 0xFF) == 0xFF
+                "png" -> len >= 8 && (h[0].toInt() and 0xFF) == 0x89 && ascii(1, "PNG") && h[4] == 0x0D.toByte() && h[5] == 0x0A.toByte() && h[6] == 0x1A.toByte() && h[7] == 0x0A.toByte()
+                "gif" -> ascii(0, "GIF87a") || ascii(0, "GIF89a")
+                "webp" -> ascii(0, "RIFF") && ascii(8, "WEBP")
+                "bmp" -> ascii(0, "BM")
+                "avif" -> ascii(4, "ftyp") && (ascii(8, "avif") || ascii(8, "avis") || ascii(8, "mif1") || ascii(8, "msf1"))
+                "mp4", "m4v", "mov" -> (ascii(4, "ftyp") && !matchesMagic("avif", h, len)) || ascii(4, "moov") || ascii(4, "mdat") || ascii(4, "wide") || ascii(4, "free") || ascii(4, "skip")
+                "webm" -> len >= 4 && (h[0].toInt() and 0xFF) == 0x1A && (h[1].toInt() and 0xFF) == 0x45 && (h[2].toInt() and 0xFF) == 0xDF && (h[3].toInt() and 0xFF) == 0xA3
+                "ogv" -> ascii(0, "OggS")
+                else -> false
+            }
+        }
+
+        /** Returns the sniffed MIME type for the same media kind (e.g. PNG named .jpg -> image/png). */
+        internal fun detectMime(kind: String, header: ByteArray, len: Int): String? =
+            MIME_ALLOWLIST.entries.firstOrNull { (ext, type) ->
+                type.startsWith("$kind/") && matchesMagic(ext, header, len)
+            }?.value
     }
 
     private val resolver = context.applicationContext.contentResolver
@@ -64,51 +104,15 @@ class MediaSaver(context: Context, initialToken: String) {
         return MessageDigest.isEqual(activeTokenBytes, token.toByteArray(StandardCharsets.UTF_8))
     }
 
-    private fun sanitizeFileName(raw: String): Pair<String, String>? {
-        val base = raw.trim().replace(Regex("[^\\w.-]"), "_")
-        if (base.isEmpty() || base.startsWith(".") || base.contains("..")) return null
-        val dot = base.lastIndexOf('.')
-        if (dot <= 0 || dot == base.length - 1) return null
-        val ext = base.substring(dot + 1).lowercase(Locale.ROOT)
-        if (!MIME_ALLOWLIST.containsKey(ext)) return null
-        val stem = base.substring(0, dot).trim('.', '-', '_').take(MAX_BASE_NAME_LEN).ifEmpty { "media" }
-        return "$stem.$ext" to ext
-    }
-
-    private fun matchesMagic(ext: String, h: ByteArray, len: Int): Boolean {
-        fun ascii(offset: Int, s: String): Boolean {
-            if (len < offset + s.length) return false
-            for (i in s.indices) if (h[offset + i] != s[i].code.toByte()) return false
-            return true
-        }
-        return when (ext) {
-            "jpg", "jpeg" -> len >= 3 && (h[0].toInt() and 0xFF) == 0xFF && (h[1].toInt() and 0xFF) == 0xD8 && (h[2].toInt() and 0xFF) == 0xFF
-            "png" -> len >= 8 && (h[0].toInt() and 0xFF) == 0x89 && ascii(1, "PNG") && h[4] == 0x0D.toByte() && h[5] == 0x0A.toByte() && h[6] == 0x1A.toByte() && h[7] == 0x0A.toByte()
-            "gif" -> ascii(0, "GIF87a") || ascii(0, "GIF89a")
-            "webp" -> ascii(0, "RIFF") && ascii(8, "WEBP")
-            "bmp" -> ascii(0, "BM")
-            "avif" -> ascii(4, "ftyp") && (ascii(8, "avif") || ascii(8, "avis") || ascii(8, "mif1") || ascii(8, "msf1"))
-            "mp4", "m4v", "mov" -> (ascii(4, "ftyp") && !matchesMagic("avif", h, len)) || ascii(4, "moov") || ascii(4, "mdat") || ascii(4, "wide") || ascii(4, "free") || ascii(4, "skip")
-            "webm" -> len >= 4 && (h[0].toInt() and 0xFF) == 0x1A && (h[1].toInt() and 0xFF) == 0x45 && (h[2].toInt() and 0xFF) == 0xDF && (h[3].toInt() and 0xFF) == 0xA3
-            "ogv" -> ascii(0, "OggS")
-            else -> false
-        }
-    }
-
-    /** Any type of the same kind will do: a PNG that someone named .jpg still shows in the feed, so it must also save. */
-    private fun isMedia(item: Item) = MIME_ALLOWLIST.any { (ext, type) ->
-        type.startsWith("${item.kind}/") && matchesMagic(ext, item.header, item.headerLen)
-    }
-
     /** Whether this app's album still holds the file; deleted and binned files do not count. */
     @JavascriptInterface
     fun exists(token: String, name: String): Boolean {
         if (!validToken(token)) return false
         val (safeName, ext) = sanitizeFileName(name) ?: return false
         val (collection, folder) = if (MIME_ALLOWLIST.getValue(ext).startsWith("image/")) {
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/KaraFeed/"
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to IMAGE_FOLDER
         } else {
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/KaraFeed/"
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to VIDEO_FOLDER
         }
         return try {
             resolver.query(
@@ -132,8 +136,8 @@ class MediaSaver(context: Context, initialToken: String) {
             if (abandoned || items.size >= MAX_CONCURRENT) return -1
         }
         val (collection, folder) = when {
-            type.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/KaraFeed"
-            type.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/KaraFeed"
+            type.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to IMAGE_FOLDER
+            type.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to VIDEO_FOLDER
             else -> return -1
         }
         val values = ContentValues().apply {
@@ -190,7 +194,8 @@ class MediaSaver(context: Context, initialToken: String) {
                 item.headerLen += copy
                 if (item.headerLen >= item.header.size) {
                     item.headerChecked = true
-                    if (!isMedia(item)) return@synchronized false
+                    item.detectedMime = detectMime(item.kind, item.header, item.headerLen)
+                    if (item.detectedMime == null) return@synchronized false
                 }
             }
             try {
@@ -219,7 +224,8 @@ class MediaSaver(context: Context, initialToken: String) {
                 if (item.rejected || item.bytesWritten <= 0L) valid = false
                 if (valid && !item.headerChecked) {
                     item.headerChecked = true
-                    if (!isMedia(item)) valid = false
+                    item.detectedMime = detectMime(item.kind, item.header, item.headerLen)
+                    if (item.detectedMime == null) valid = false
                 }
                 try {
                     item.out.flush()
@@ -236,9 +242,13 @@ class MediaSaver(context: Context, initialToken: String) {
             }
         }
         val published = valid && try {
+            val publishValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+                item.detectedMime?.let { put(MediaStore.MediaColumns.MIME_TYPE, it) }
+            }
             resolver.update(
                 item.uri,
-                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                publishValues,
                 null,
                 null,
             ) > 0

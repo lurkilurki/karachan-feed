@@ -851,7 +851,7 @@ try {
   await js(`click('Działy')`);
   await until(`all('.board').length === 36`);
   await js(`all('.board').find(b => b.textContent.startsWith('/b/')).click()`);
-  await until(`root.textContent.includes('HTTP 502')`);
+  await until(`root.textContent.includes('HTTP 502') && root.textContent.includes('Pokaż zwykłą stronę')`);
   await js(`(() => { window.oldPage = true; click('Wczytaj ponownie'); })()`);
   await until(`!window.oldPage && root.textContent.includes('HTTP 502')`);
   brokenBoard = false;
