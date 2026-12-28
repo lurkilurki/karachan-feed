@@ -13,6 +13,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
 
 sealed class UpdateDownloadResult {
     data class Ready(val apkFile: File) : UpdateDownloadResult()
@@ -100,7 +101,6 @@ object UpdateInstaller {
         }
         val dir = updatesDir(context)
         val target = File(dir, "karachan-feed-${update.version}.apk")
-        val part = File(dir, "karachan-feed-${update.version}.apk.part")
         synchronized(fileLock) {
             downloadActive = true
             if (!dir.exists() && !dir.mkdirs()) {
@@ -112,10 +112,11 @@ object UpdateInstaller {
                 onProgress(100)
                 return UpdateDownloadResult.Ready(target)
             }
-            part.delete()
             target.delete()
         }
 
+        // Its own file: a download left over from a closed screen can still be running.
+        val part = File(dir, "karachan-feed-${update.version}-${UUID.randomUUID()}.apk.part")
         var conn: HttpURLConnection? = null
         try {
             var currentUrl = initialUrl
@@ -234,7 +235,6 @@ object UpdateInstaller {
             return UpdateDownloadResult.Ready(target)
         } catch (_: Exception) {
             part.delete()
-            target.delete()
             return UpdateDownloadResult.Failed("błąd pobierania")
         } finally {
             conn?.disconnect()

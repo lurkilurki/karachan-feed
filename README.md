@@ -18,7 +18,7 @@ Aplikacja jest celowo mała i składa się z czterech głównych części:
 - **Host Android** — `MainActivity.kt` zarządza WebView, pionową orientacją ekranu, paskami systemowymi, deep linkami, cyklem życia aplikacji, nawigacją wstecz oraz akcjami natywnymi chronionymi tokenem.
 - **UI feedu** — `app/src/main/assets/feed.js` działa na obsługiwanych originach Karachana. Odczytuje HTML strony, buduje feed w Shadow DOM i w razie potrzeby pobiera kolejne strony działów oraz wątków.
 - **Zapisywanie mediów** — `MediaSaver.kt` strumieniuje pobrane pliki do Android MediaStore. Ogranicza rozmiar i liczbę równoczesnych zapisów, sanityzuje nazwy, sprawdza sygnatury plików (magic bytes) i usuwa niekompletne pliki.
-- **Aktualizacje w aplikacji** — `UpdateChecker.kt` i `UpdateInstaller.kt` sprawdzają najnowsze wydanie na GitHub Releases (raz na 6 godzin przy starcie oraz ręcznie z menu **Ustawienia → Sprawdź aktualizacje**), pobierają plik APK bezpośrednio w aplikacji z weryfikacją nazwy pakietu, wersji i `SHA-256` (gdy poda ją GitHub API), a następnie uruchamiają systemowy instalator Androida (Android dodatkowo weryfikuje zgodność certyfikatu podpisu). W oficjalnie podpisanych wydaniach wykrytej aktualizacji nie można pominąć — do czasu jej zainstalowania aplikacja pozostaje zablokowana (z opcją zamknięcia lub ponowienia pobierania); lokalne buildy podpisane innym kluczem mogą odłożyć aktualizację. Wymaga uprawnienia `REQUEST_INSTALL_PACKAGES` (używanego wyłącznie do tej funkcji).
+- **Aktualizacje w aplikacji** — `UpdateChecker.kt` i `UpdateInstaller.kt` sprawdzają najnowsze wydanie na GitHub Releases (przy starcie, ale nie częściej niż co 6 godzin, jeśli ostatnie sprawdzenie nie znalazło nowszej wersji, oraz ręcznie z menu **Ustawienia → Sprawdź aktualizacje**), pobierają plik APK bezpośrednio w aplikacji z weryfikacją nazwy pakietu, wersji i `SHA-256` (gdy poda ją GitHub API), a następnie uruchamiają systemowy instalator Androida (Android dodatkowo weryfikuje zgodność certyfikatu podpisu). W oficjalnie podpisanych wydaniach wykrytej aktualizacji nie można pominąć — do czasu jej zainstalowania aplikacja pozostaje zablokowana (z opcją zamknięcia lub ponowienia pobierania); lokalne buildy podpisane innym kluczem mogą odłożyć aktualizację. Wymaga uprawnienia `REQUEST_INSTALL_PACKAGES` (używanego wyłącznie do tej funkcji).
 
 Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót do istniejącej sesji przywraca zapisany dział, pozycję i otwarty wątek. Zewnętrzne linki do działów i wątków są akceptowane wyłącznie dla `karachan.org` i `www.karachan.org`.
 
@@ -31,14 +31,14 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 - Panel wątku (otwierany ikoną lub przytrzymaniem posta) z nawigacją po cytowaniach, sortowaniem `Najstarsze` / `Najnowsze` i pełnoekranową przeglądarką mediów.
 - Ulubione (`♡`, do 100 wpisów lokalnie) — dodawane i usuwane dwukrotnym dotknięciem posta (z dyskretnym sercem i poświatą krawędzi) albo usuwane bezpośrednio z listy po przytrzymaniu karty.
 - Zapisywanie pozycji czytania (wraz ze stanem otwartego wątku) i ograniczony cache offline feedu (do 20 postów).
-- Opcjonalne ukrywanie wcześniej obejrzanych wątków (do 5 000 kluczy `board:id` zapisywanych na bieżąco w tle — z możliwością wyczyszczenia w **Ustawienia → Wyczyść historię obejrzanych**) oraz osobna, rotująca ochrona przed powtórkami (do 1 200 ID) w `Losowe` (resetowana przez **Losuj od nowa**).
-- Menu **Ustawienia** (ikona `⚙`): 4-pozycyjny filtr (`Wszystko` / `Obrazki` / `Wideo` / `Tekst`), 3-pozycyjny **Filtr NSFW** (`Brak` / `Ukryj` / `Maks`) oraz przełączniki `Ukryj obejrzane` (domyślnie włączony; ukrywa też wątki z nowymi odpowiedziami), `Dział /g/ (Gay Bar)` i `Rozmywaj multimedia`. Przy pierwszym uruchomieniu po aktualizacji aplikacja zadaje jednorazowe pytania (najpierw o widoczność działu `/g/` — Gay Bar, potem o tryb NSFW, co pozwala np. oglądać `/s/` bez `/g/`). Wszystko działa w feedach, `Losowe`, `/*/`, panelu wątku, przeglądarce mediów, ulubionych i cache offline (cache offline ignoruje `Ukryj obejrzane`). Filtr nie skanuje pikseli nieoznaczonych plików.
+- Opcjonalne ukrywanie wcześniej obejrzanych wątków (do 5 000 kluczy `board:id` zapisywanych na bieżąco w tle — z możliwością wyczyszczenia w **Ustawienia → Wyczyść historię obejrzanych**) oraz osobna, rotująca ochrona przed powtórkami (do 1 200 kluczy) w `Losowe` (resetowana przez **Losuj od nowa**, gdy zabraknie nowych postów, albo przez wyczyszczenie historii).
+- Menu **Ustawienia** (ikona `⚙`): 4-pozycyjny filtr (`Wszystko` / `Obrazki` / `Wideo` / `Tekst`), 3-pozycyjny **Filtr NSFW** (`Brak` / `Ukryj` / `Maks`) oraz przełączniki `Ukryj obejrzane` (domyślnie włączony; ukrywa też wątki z nowymi odpowiedziami), `Dział /g/ (Gay Bar)` i `Rozmywaj multimedia`. Przy pierwszym uruchomieniu po aktualizacji aplikacja zadaje jednorazowe pytania (najpierw o widoczność działu `/g/` — Gay Bar, potem o tryb NSFW, co pozwala np. oglądać `/s/` bez `/g/`); do czasu odpowiedzi treści NSFW są ukryte. Wszystko działa w feedach, `Losowe`, `/*/`, panelu wątku, przeglądarce mediów, ulubionych i cache offline (cache offline ignoruje `Ukryj obejrzane`). Filtr nie skanuje pikseli nieoznaczonych plików.
 
 ### Multimedia
 - Feed obrazków i wideo z poziomymi karuzelami dla postów z wieloma plikami.
 - Leniwe ładowanie i zwalnianie mediów, żeby długie sesje pozostawały lekkie.
 - Powiększanie obrazków i wideo dwoma palcami.
-- Wbudowane odtwarzanie wideo, przewijanie (scrubbing) oraz prędkości 1×, 1.5× i 2×; dłuższe przytrzymanie prawej połowy ekranu przyspiesza film do 1.75× do puszczenia palca.
+- Wbudowane odtwarzanie wideo, przewijanie (scrubbing) oraz prędkości 1×, 1.5× i 2×; dłuższe przytrzymanie prawej połowy ekranu przyspiesza odtwarzany film do co najmniej 1.75× do puszczenia palca.
 - Zapisywanie jednego lub wszystkich plików z posta do galerii Androida, z postępem i wykrywaniem duplikatów (w obrębie plików zapisanych przez bieżącą instalację — scoped storage).
 
 ### Zachowanie aplikacji
@@ -49,7 +49,7 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 
 ## Budowanie
 
-Wymagania: JDK 21, Android SDK Platform 36 oraz Android SDK build tools dostępne dla Gradle. Do działania aplikacji na telefonie wymagany jest Android 10+ (API 29) z aktualnym **Android System WebView** (Chromium 84+; WebView bez `DOCUMENT_START_SCRIPT` działają bez zapisywania mediów, wibracji, skrótu do ustawień linków i ręcznego sprawdzania aktualizacji).
+Wymagania: JDK 21, Android SDK Platform 36 oraz Android SDK build tools dostępne dla Gradle. Do działania aplikacji na telefonie wymagany jest Android 10+ (API 29) z aktualnym **Android System WebView** (Chromium 84+; WebView bez `DOCUMENT_START_SCRIPT` działają bez zapisywania mediów, wibracji, dopasowania pasków systemowych do motywu, skrótu do ustawień linków i ręcznego sprawdzania aktualizacji).
 
 ```sh
 ./gradlew --no-daemon assembleDebug
@@ -88,7 +88,7 @@ GitHub Actions uruchamia testy przeglądarkowe, testy jednostkowe Kotlin (`testD
 
 ## Bezpieczeństwo i prywatność
 
-- **Brak backendu i telemetrii**: aplikacja łączy się bezpośrednio z `https://karachan.org` / `https://www.karachan.org` w Android WebView (oraz przy sprawdzaniu aktualizacji z `github.com` / `api.github.com` — automatycznie maksymalnie raz na 6 godzin lub ręcznie z menu **Ustawienia**), wyłącza statystyki użycia WebView oraz wyłącza backupy Androida.
+- **Brak backendu i telemetrii**: aplikacja łączy się bezpośrednio z `https://karachan.org` / `https://www.karachan.org` w Android WebView (oraz z `github.com` / `api.github.com` przy sprawdzaniu aktualizacji — przy starcie, zwykle najwyżej raz na 6 godzin, lub ręcznie z menu **Ustawienia** — a przy pobieraniu APK także z `objects.githubusercontent.com` / `release-assets.githubusercontent.com`), wyłącza statystyki użycia WebView oraz wyłącza backupy Androida.
 - **Izolacja mostków natywnych**: `KaraSaver` i `KaraHost` wymagają losowego tokena generowanego przy każdym uruchomieniu i wstrzykiwanego wyłącznie w momencie startu dokumentu (`DOCUMENT_START_SCRIPT`); zapis plików weryfikuje rozszerzenia (bez SVG), magic bytes, znaki w nazwie, rozmiar i limit równoczesnych zapisów po stronie natywnej.
 - **`localStorage` w WebView**: zakładki, zapisana pozycja czytania oraz historia obejrzanych wątków (zapisywana na bieżąco w tle, do 5 000 wpisów, z opcją wyczyszczenia w Ustawieniach) są trzymane w `localStorage` dla `karachan.org`, więc skrypty z samej strony karachan.org mogą je odczytać lub wyczyścić (nie mają natomiast dostępu do mostków natywnych ani plików w galerii).
 - **Oficjalne wydania**: pobieraj APK wyłącznie z [GitHub Releases](https://github.com/lurkilurki/karachan-feed/releases), podpisane prywatnym kluczem release (trzymanym poza repozytorium). Zweryfikuj `SHA-256` pliku APK oraz odcisk certyfikatu podany w sekcji **Pobieranie**.

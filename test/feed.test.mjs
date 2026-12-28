@@ -166,6 +166,7 @@ try {
       finish: (t, id, ok) => { saved.ok = ok; if (ok) gallery.push(saved.name); return ok; } };
     window.hostCalls = [];
     window.KaraHost = Object.fromEntries(['toast', 'haptic', 'openLinkSettings', 'checkUpdates', 'setTheme'].map(name => [name, (...args) => { hostCalls.push([name, ...args.slice(1)]); }]));
+    if (localStorage.testSystemDark) KaraHost.isSystemDark = () => localStorage.testSystemDark === '1';
     ${testJs}\n${testJs}` });
   await send('Page.navigate', { url: `${origin}/s/` });
 
@@ -878,6 +879,153 @@ try {
   assert.deepEqual(await js(`[root.textContent.includes('zatrute'), root.innerHTML.includes('evil.invalid'), all('article')[0].querySelectorAll('.open').length, all('.layer').length]`),
     [true, false, 0, 0], 'the saved post is read, but nothing in it leads to another site');
 
+  // --- Regression checks for v2.34 ---
+  {
+    const usual = pages['/s/'];
+    const layers = count => until(`all('.layer').length === ${count}`);
+    const toFeed = async () => { await js(`history.go(-all('.layer').length)`); await layers(0); };
+    // The old page saves its feed once more while it closes, so the new one is reloaded from the board.
+    const fresh = async () => {
+      await restart('/s/', `localStorage.clear(); sessionStorage.karaBoard = 's'`);
+      await js(`(() => { window.oldCard = all('article')[0]; click('/s/'); })()`);
+      await until(`!oldCard.isConnected && all('article').length >= 4`);
+    };
+    // Android says whether the phone is dark, both at the start and after a change, whatever the media query claims.
+    const background = `getComputedStyle(root.querySelector('.feed')).backgroundColor`;
+    await restart('/s/', `localStorage.clear(); sessionStorage.karaBoard = 's'; localStorage.testSystemDark = '1'`);
+    assert.equal(await js(background), 'rgb(21, 18, 14)', 'Auto starts dark');
+    await js(`(() => { localStorage.testSystemDark = '0'; dispatchEvent(new Event('karaSystemTheme')); })()`);
+    assert.equal(await js(background), 'rgb(255, 254, 237)', 'Auto follows the phone');
+
+    // http and www addresses of the site open the thread here; other subdomains leave the app.
+    pages['/s/'] = usual.replace('</div><a href="/s/1.html">', `${post(78, 78, file('c.png') + text('<a href="http://www.karachan.org/s/res/9.html">stary adres</a> <a href="https://blog.karachan.org/x">blog</a>'))}</div><a href="/s/1.html">`);
+    await fresh();
+    assert.ok(await js(`all('article .ref').some(r => r.textContent === 'blog')`));
+    await js(`all('article .ref').find(r => r.textContent === 'stary adres').click()`);
+    await until(`all('.layer').length === 1 && all('.row').length === 1`);
+    await toFeed();
+    pages['/s/'] = usual;
+
+    // A quote that links to another board opens that board's thread, even when this thread has a post with the same number.
+    const thread4 = pages['/s/res/4.html'];
+    pages['/s/res/4.html'] = thread4.replace(`</div>${terms}`, `${post(1, 6, text('<a href="/z/res/2.html#p2">&gt;&gt;2</a>'))}</div>${terms}`);
+    pages['/z/res/2.html'] = `<div class="thread">${post(2, 2, text('z innego działu')).replaceAll('/s/res/', '/z/res/')}</div>`;
+    await fresh();
+    await js(`all('article')[0].querySelector('.open').click()`);
+    await until(`all('.row').length >= 3`);
+    await js(`all('.row .ref').findLast(r => r.textContent === '>>2').click()`);
+    await until(`all('.layer').length === 2 && root.lastElementChild.textContent.includes('z innego działu')`);
+    pages['/s/res/4.html'] = thread4;
+    await toFeed();
+
+    // Each open thread keeps its own order, also in the viewer opened from it.
+    await js(`all('article')[0].querySelector('.open').click()`);
+    await until(`all('.row').length === 3`);
+    await js(`click('Najstarsze')`);
+    await js(`all('.row .ref').find(r => r.textContent === '>>9').click()`);
+    await layers(2);
+    await until(`root.lastElementChild.querySelectorAll('.row').length === 1 && root.lastElementChild.querySelector('.target')`);
+    await js(`click('Najnowsze')`);
+    await js(`history.back()`);
+    await layers(1);
+    assert.ok(await js(`root.querySelector('.sort-chip').textContent.includes('Najnowsze')`));
+    await js(`all('.row .thumb')[0].click()`);
+    await until(`all('.layer .feed article').length === 2`);
+    assert.ok(await js(`root.querySelector('.layer .feed article').textContent.includes('podpis')`), 'the viewer follows the order on screen');
+
+    // Holding the right half speeds up a film in the viewer as well, where there is no thread to open.
+    await until(`all('.layer .feed video').length === 1`);
+    await js(`(() => { const v = root.querySelector('.layer .feed video'); Object.defineProperty(v, 'paused', { configurable: true, value: false }); v.closest('article').scrollIntoView(); })()`);
+    await pause(500);
+    await touch('touchStart', [300, 420]);
+    await until(`root.querySelector('.layer .feed video').playbackRate === 1.75`, 30);
+    await touch('touchEnd');
+    await until(`root.querySelector('.layer .feed video').playbackRate === 1`, 20);
+    assert.equal(await js(`all('.layer').length`), 2);
+    await toFeed();
+
+    // A setting changed and put back leaves the feed as it was.
+    await js(`(() => { window.kept = all('article')[1]; kept.scrollIntoView(); })()`);
+    await pause(700);
+    await js(`click('Ustawienia')`);
+    await layers(1);
+    await js(`click('Obrazki')`);
+    await js(`click('Wszystko')`);
+    await js(`click('Zamknij')`);
+    await layers(0);
+    await pause(300);
+    assert.deepEqual(await js(`[kept.isConnected, ${at}]`), [true, 1]);
+
+    // The finger that opened a thread by holding no longer moves the feed behind it.
+    await touch('touchStart', [100, 300]);
+    await layers(1);
+    for (const y of [290, 260, 220, 150]) await touch('touchMove', [100, y]);
+    await touch('touchEnd');
+    await pause(500);
+    assert.equal(await js(at), 1, 'the feed stays on the post');
+    await toFeed();
+
+    // A second finger during a swipe zooms around the fingers, not around where the picture was.
+    await js(`all('article')[0].scrollIntoView()`);
+    await pause(500);
+    await touch('touchStart', [150, 500]);
+    for (const y of [480, 440, 400, 360]) await touch('touchMove', [150, y]);
+    await touch('touchStart', [150, 360], [250, 360]);
+    assert.equal(await js(`all('article')[0].querySelector('.slide img').style.transformOrigin.split(' ')[1]`), '360px');
+    await touch('touchEnd');
+    await pause(500);
+
+    // Searching boards looks at their names only and says when nothing fits.
+    await js(`click('Działy')`);
+    await layers(1);
+    const search = q => js(`(() => { const f = root.querySelector('.find'); f.value = '${q}'; f.dispatchEvent(new Event('input')); return [all('.layer .board').filter(b => !b.hidden).length, all('.layer .row').some(r => !r.hidden && r.textContent.includes('Brak pasujących'))]; })()`);
+    assert.deepEqual(await search('qqqq'), [0, true]);
+    assert.deepEqual(await search('wszystkich'), [0, true]);
+    assert.deepEqual(await search('losowe'), [1, false]);
+    await toFeed();
+
+    // The 101st favourite says that it pushed out the oldest one.
+    await js(`localStorage.karaBookmarks = JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ thread: '${origin}/s/res/' + (700 + i) + '.html', id: String(700 + i), board: 's', title: 'wpis ' + i })))`);
+    await dblTap(0);
+    await until(`root.textContent.includes('limit 100')`);
+    assert.deepEqual(await js(`(() => { const b = JSON.parse(localStorage.karaBookmarks); return [b.length, b[0].nsfw, b[0].spoiler]; })()`), [100, false, false]);
+    // A favourite marked NSFW is hidden even when the start of its text is not.
+    await restart('/tech/', `localStorage.karaNsfw = 'hide'; localStorage.karaBookmarks = JSON.stringify([{ thread: '${origin}/tech/res/1.html', id: '1', board: 'tech', title: 'zwykły tytuł', nsfw: true }])`);
+    await js(`click('Ulubione')`);
+    await until(`root.textContent.includes('ukryto NSFW: 1')`);
+    await toFeed();
+
+    // The offline cache keeps 20 posts of a longer feed. Pictures of a feed that was left stop loading.
+    await fresh();
+    await until(`all('article .slide img')[0].getAttribute('src')`);
+    await js(`(() => { window.oldImage = all('article .slide img')[0]; click('/*/'); })()`);
+    assert.equal(await js(`oldImage.getAttribute('src')`), null);
+    for (let i = 0; i < 5; i++) { await js(`all('article').length && all('article').slice(-1)[0].scrollIntoView()`); await pause(700); }
+    assert.ok(await js(`all('article').length > 25`));
+    await js(`all('article')[0].scrollIntoView()`);
+    await until(`JSON.parse(localStorage.karaFeedCache).posts.length === 20`);
+
+    // An expired browser check offers the site itself, where it can be passed.
+    expired = '/s/';
+    await js(`click('/s/')`);
+    await until(`root.textContent.includes('HTTP 403') && all('button').some(b => b.textContent === 'Pokaż zwykłą stronę')`);
+    expired = '';
+
+    // Losowe that found nothing yet, with pages left, can go on. The closed /noc/ is no error.
+    await restart('/s/', `localStorage.clear(); localStorage.karaFilter = 'image'; sessionStorage.karaBoard = 'z'`).catch(() => {});
+    const loadsBefore = randomRequests.length;
+    await js(`click('Losowe')`);
+    await until(`all('button').some(b => b.textContent === 'Szukaj dalej') || all('article').length > 0`, 200);
+    if (await js(`all('article').length === 0`)) {
+      const loads = randomRequests.length;
+      await js(`click('Szukaj dalej')`);
+      await until(`root.textContent.includes('Wczytywanie') || all('button').some(b => b.textContent === 'Szukaj dalej')`);
+      await pause(500);
+      assert.ok(randomRequests.length > loads && loads > loadsBefore, 'the search goes on');
+    }
+    await fresh();
+  }
+
   // 3. copyFormatted handles malformed hrefs, whitespace/uppercase external links, and whitespace-separated pulse banners.
   const origS = pages['/s/'];
   pages['/s/'] = origS.replace('</div><a href="/s/1.html">',
@@ -890,6 +1038,7 @@ try {
   await until(`all('article').length >= 4 && root.textContent.includes('SPACED')`);
   assert.equal(await js(`all('.pulse').some(el => el.textContent === 'SPACED')`), true, 'whitespace-separated pulse banner styled');
   assert.equal(await js(`all('.ref').some(el => el.textContent === 'extlink')`), true, 'whitespace+uppercase external link converted');
+  assert.ok(await js(`root.textContent.includes('badlink') && !all('.ref').some(el => el.textContent === 'badlink')`), 'a malformed link stays plain text');
 
   // 4. Pinch-zooming slide 2 of a multi-file carousel keeps scrollLeft on slide 2 (does not reset to 0).
   await js(`(() => { const art = all('article').find(a => a.querySelector('.media.many')); art.scrollIntoView(); const m = art.querySelector('.media.many'); m.scrollLeft = m.clientWidth; })()`);
@@ -918,6 +1067,14 @@ try {
   await tap(many, 'Wszystkie');
   await until(`gallery.length === 2 && !${allButton}.disabled`);
   assert.deepEqual(await js(`begun`), ['multi1.png', 'multi2.png', 'multi1.png']);
+  // Both buttons at once save the file on screen once.
+  await js(`(() => { gallery.length = begun.length = 0; })()`);
+  slowFile = 'multi2.png';
+  await tap(many, 'Wszystkie');
+  await tap(many, 'Zapisz');
+  await until(`gallery.length === 2 && !${allButton}.disabled`);
+  slowFile = '';
+  assert.deepEqual(await js(`begun`), ['multi1.png', 'multi2.png']);
 
   // Without a connection a board shows only its own cached posts, through the current filter, and a retry repeats none.
   await js(`(() => { window.oldCard = all('article')[0]; click('Odśwież'); })()`);
@@ -1063,6 +1220,13 @@ try {
     setTimeout(release, 300);
     assert.deepEqual((await second).map(p => p.id), ['9'], 'the slow board is used once it answers');
     assert.equal(asked.filter(url => url.includes('/slow/')).length, 1, 'and is asked only once');
+    // A closed board is not an error, and running out of rounds is not running out of pages.
+    const fails = status => { throw Object.assign(new Error(`HTTP ${status}`), { status }); };
+    const page = (posts, links = []) => ({ posts, querySelectorAll: () => links.map(href => ({ closest: () => null, getAttribute: () => href })) });
+    const ends = deck => deck.next().then(() => 'posts', error => [error.code, error.more, error.status]);
+    assert.deepEqual(await ends(makeDeck(['closed', 'empty'], async url => (url.includes('/closed/') ? fails(404) : page([])), new Map())), ['no_posts', false, undefined]);
+    assert.deepEqual(await ends(makeDeck(Array.from({ length: 33 }, (_, i) => `b${i}`), async () => page([]), new Map())), ['no_posts', true, undefined]);
+    assert.deepEqual(await ends(makeDeck(['b'], async () => fails(403), new Map())), [undefined, undefined, 403]);
   }
 
   // --- Regression checks for v2.12 (deck shuffle, interleaving, filter-before-slice, repeat protection, Widok UI, viewer align) ---
@@ -1086,8 +1250,6 @@ try {
   }
   // Only cards actually viewed are written to karaRecentSeen (not the whole unviewed batch).
   await until(`JSON.parse(localStorage.karaRecentSeen || '[]').length === 1`);
-  const viewedFirst = await js(`all('article .text')[0].textContent`);
-  const viewedLast = firstBatch[firstBatch.length - 1];
   await js(`all('article')[${firstBatch.length - 1}].scrollIntoView()`);
   await until(`JSON.parse(localStorage.karaRecentSeen || '[]').length >= ${firstBatch.length}`);
   await js(`click('Odśwież')`);
@@ -1100,9 +1262,6 @@ try {
   await js(`click('Zamknij')`);
   await until(`all('.layer').length === 0 && all('article').length > 0 && JSON.parse(localStorage.karaRecentSeen || '[]').length === 1`);
   assert.equal(await js(`JSON.parse(localStorage.karaRecentSeen || '[]').length`), 1, 'only the newly viewed card is in recent seen');
-  void viewedFirst; void viewedLast;
-  // karaFeedCache is bounded separately from SAVED.
-  assert.ok((await js(`JSON.parse(localStorage.karaFeedCache || '{"posts":[]}').posts.length`)) <= 20, 'feed cache stays bounded');
   // Switch back to Wszystko for clean teardown.
   randomVideos = false;
   await js(`click('Ustawienia')`);
@@ -1165,7 +1324,7 @@ try {
       postOn('g', 903, 903, fileOn('g', 'c.png') + text('z dzialu g'))}${
       postOn('tech', 904, 904, fileOn('tech', 'd.png') + text('NSFW obrazek z tech'))}${
       postOn('tech', 908, 908, fileOn('tech', 'n.png') + text('nagie zdjęcia z internetu'))}${
-      postOn('tech', 905, 905, fileOn('tech', 'e.png') + text('mem ze slowem chuj i kutas bez tagu, na dworze +18 stopni'))}${
+      postOn('tech', 905, 905, fileOn('tech', 'e.png') + text('mem ze slowem chuj i kutas bez tagu, na dworze +18 stopni, jutro 18+ stopni, kurtka Gore-Tex'))}${
       postOn('b', 906, 906, fileOn('b', 'f.png') + text('z dzialu b'))}${
       postOn('tech', 907, 907, '<div class="file"><span class="fileText"><a href="/tech/src/sp.png">sp.png</a></span><a class="fileThumb" href="/tech/src/sp.png"><img class="spoiler" src="/tech/src/thumb/sp.png"></a></div>' + text('spoiler post'))}</div>`,
     '/tech/': `<div class="thread">${postOn('tech', 910, 910, fileOn('tech', 'ok.png') + text('czysty watek'))}${
@@ -1351,6 +1510,7 @@ try {
   await send('Page.navigate', { url: `${origin}/s/` });
   await until(`!window.oldPage && root.querySelector('.sheet header')?.textContent.includes('Gay Bar')`);
   assert.ok(!(await js(`root.querySelector('.sheet header').textContent.includes('NSFW')`)), '/g/ question comes before NSFW question');
+  assert.ok(!(await js(`all('nav button').some(b => b.textContent === '/s/')`)), 'NSFW stays out until the question is answered');
   await shot('20-prompt-gay.png');
   await js(`click('Nie, ukryj')`);
   await until(`root.querySelector('.sheet header')?.textContent.includes('Ustawienia NSFW') && localStorage.karaGayBar === '0'`);
@@ -1358,6 +1518,7 @@ try {
   await shot('21-prompt-nsfw.png');
   await js(`click('NSFW: Pokazuj')`);
   await until(`all('.layer').length === 0 && localStorage.karaNsfw === 'show' && localStorage.karaNsfwAsked === '1' && localStorage.karaGayBar === '0'`);
+  await until(`all('nav button').some(b => b.textContent === '/s/')`);
   await js(`click('Działy')`);
   await until(`all('.layer .board').length > 0`);
   assert.equal(await js(`all('.layer .board').length`), 35, '/s/ stays visible while /g/ is hidden');

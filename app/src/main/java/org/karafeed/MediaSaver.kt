@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * constant-time token validation, and synchronized lifecycle cleanup.
  */
 class MediaSaver(context: Context, initialToken: String) {
-    private class Item(val uri: Uri, val out: OutputStream, val kind: String) {
+    private class Item(val uri: Uri, val out: OutputStream, val kind: String, val ext: String) {
         var bytesWritten: Long = 0L
         val header = ByteArray(12)
         var headerLen: Int = 0
@@ -86,8 +86,10 @@ class MediaSaver(context: Context, initialToken: String) {
         }
 
         /** Returns the sniffed MIME type for the same media kind (e.g. PNG named .jpg -> image/png). */
-        internal fun detectMime(kind: String, header: ByteArray, len: Int): String? =
-            MIME_ALLOWLIST.entries.firstOrNull { (ext, type) ->
+        internal fun detectMime(kind: String, header: ByteArray, len: Int, ext: String = ""): String? =
+            // The name's own type first: MOV and MP4 start alike, and a type that does not fit the name can change it.
+            if (matchesMagic(ext, header, len)) MIME_ALLOWLIST[ext]
+            else MIME_ALLOWLIST.entries.firstOrNull { (ext, type) ->
                 type.startsWith("$kind/") && matchesMagic(ext, header, len)
             }?.value
     }
@@ -97,6 +99,7 @@ class MediaSaver(context: Context, initialToken: String) {
     private val items = HashMap<Int, Item>()
     private val lastId = AtomicInteger(0)
     private var abandoned = false
+    private var pageChanges = 0 // a save that began on an earlier page has nobody left to finish it
 
     private val activeTokenBytes = initialToken.toByteArray(StandardCharsets.UTF_8)
 
@@ -133,8 +136,9 @@ class MediaSaver(context: Context, initialToken: String) {
         if (!validToken(token)) return -1
         val (safeName, ext) = sanitizeFileName(name) ?: return -1
         val type = MIME_ALLOWLIST[ext] ?: return -1
-        synchronized(lock) {
+        val page = synchronized(lock) {
             if (abandoned || items.size >= MAX_CONCURRENT) return -1
+            pageChanges
         }
         val (collection, folder) = when {
             type.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to IMAGE_FOLDER
@@ -153,9 +157,9 @@ class MediaSaver(context: Context, initialToken: String) {
             uri = resolver.insert(collection, values) ?: return -1
             out = resolver.openOutputStream(uri) ?: throw IOException("no stream")
             val id = lastId.incrementAndGet()
-            val item = Item(uri, out, type.substringBefore('/'))
+            val item = Item(uri, out, type.substringBefore('/'), ext)
             val rejected = synchronized(lock) {
-                if (abandoned || items.size >= MAX_CONCURRENT) true
+                if (abandoned || page != pageChanges || items.size >= MAX_CONCURRENT) true
                 else {
                     items[id] = item
                     false
@@ -195,7 +199,7 @@ class MediaSaver(context: Context, initialToken: String) {
                 item.headerLen += copy
                 if (item.headerLen >= item.header.size) {
                     item.headerChecked = true
-                    item.detectedMime = detectMime(item.kind, item.header, item.headerLen)
+                    item.detectedMime = detectMime(item.kind, item.header, item.headerLen, item.ext)
                     if (item.detectedMime == null) return@synchronized false
                 }
             }
@@ -225,7 +229,7 @@ class MediaSaver(context: Context, initialToken: String) {
                 if (item.rejected || item.bytesWritten <= 0L) valid = false
                 if (valid && !item.headerChecked) {
                     item.headerChecked = true
-                    item.detectedMime = detectMime(item.kind, item.header, item.headerLen)
+                    item.detectedMime = detectMime(item.kind, item.header, item.headerLen, item.ext)
                     if (item.detectedMime == null) valid = false
                 }
                 try {
@@ -300,6 +304,7 @@ class MediaSaver(context: Context, initialToken: String) {
     /** Cancels in-flight downloads when navigating away without permanently disabling future saves. */
     fun cancelActive() {
         val pending = synchronized(lock) {
+            pageChanges++
             val snapshot = items.values.toList()
             items.clear()
             snapshot

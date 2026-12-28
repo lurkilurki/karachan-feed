@@ -22,6 +22,7 @@
     openLinkSettings: hostBridge.openLinkSettings.bind(hostBridge),
     setTheme: hostBridge.setTheme.bind(hostBridge),
     checkUpdates: typeof hostBridge.checkUpdates === 'function' ? hostBridge.checkUpdates.bind(hostBridge) : null,
+    isSystemDark: typeof hostBridge.isSystemDark === 'function' ? hostBridge.isSystemDark.bind(hostBridge) : null,
   };
 
   const SAVE_TOKEN = '@SAVE_TOKEN@';
@@ -55,7 +56,7 @@
   const BOARDS = Object.values(GROUPS).flatMap(Object.keys);
   const NSFW_BOARDS = new Set(Object.keys(GROUPS['Pornografia']));
   const STRICT_NSFW_BOARDS = new Set([...NSFW_BOARDS, 'b', 'noc']);
-  const NSFW_TEXT_RE = /(?:^|[^\p{L}\p{N}])(?:nsfw|nsfl|18\+|\+18(?!\s*(?:[°º]|stopni))|porn|porno|pornografi[aię]|hentai|rule\s?34|r34|ecchi|doujin(?:shi)?|lewd|ahegao|gore|snuff|xxx|nudes?|nude|nudity|onlyfans|camwhore|sex\s?tape|sekstape|blowjob|handjob|creampie|bukkake|gangbang|bdsm|fetish|fetysz|erotyk[ai]|erotica|fap(?:ping)?|goon(?:ing|er)?|walenie\s+konia|zdj[eę]ci[ae]\s+nag(?:ie|ich)|nag(?:ie|ich)\s+(?:fot|zdj|kobiet|pa[nń]|dziewcz)\p{L}*)(?:$|[^\p{L}\p{N}])/iu;
+  const NSFW_TEXT_RE = /(?:^|[^\p{L}\p{N}])(?:nsfw|nsfl|18\+(?!\s*(?:[°º]|stopni))|\+18(?!\s*(?:[°º]|stopni))|porn|porno|pornografi[aię]|hentai|rule\s?34|r34|ecchi|doujin(?:shi)?|lewd|ahegao|gore(?![\s-]?tex)|snuff|xxx|nudes?|nude|nudity|onlyfans|camwhore|sex\s?tape|sekstape|blowjob|handjob|creampie|bukkake|gangbang|bdsm|fetish|fetysz|erotyk[ai]|erotica|fap(?:ping)?|goon(?:ing|er)?|walenie\s+konia|zdj[eę]ci[ae]\s+nag(?:ie|ich)|nag(?:ie|ich)\s+(?:fot|zdj|kobiet|pa[nń]|dziewcz)\p{L}*)(?:$|[^\p{L}\p{N}])/iu;
   const RANDOM = 'losowe'; // not a board: random thread-starting posts from every board
   const canSave = Boolean(_saver && hostReady);
   let hideSeen = true;
@@ -65,7 +66,9 @@
   let blurMedia = false;
   const SYSTEM_DARK = '@SYSTEM_DARK@';
   const darkMql = window.matchMedia?.('(prefers-color-scheme: dark)');
-  let systemDark = SYSTEM_DARK === 'true' ? true : SYSTEM_DARK === 'false' ? false : Boolean(darkMql?.matches);
+  // Android's answer is current; SYSTEM_DARK is from the app's start, and the media query can follow the app's own theme.
+  const askSystemDark = hostReady && _host.isSystemDark ? () => Boolean(_host.isSystemDark(SAVE_TOKEN)) : null;
+  let systemDark = askSystemDark ? askSystemDark() : SYSTEM_DARK === 'true' ? true : SYSTEM_DARK === 'false' ? false : Boolean(darkMql?.matches);
   let themeMode = 'auto'; // follows system light/dark with Roach / Roach Dark; Stars is optional
   let gayBarChoice = '';
   let storageOk = true;
@@ -88,6 +91,7 @@
   try {
     if (localStorage.karaGayBar === '1' || localStorage.karaGayBar === '0') gayBarChoice = localStorage.karaGayBar;
   } catch { storageOk = false; }
+  if (storageOk && !nsfwAsked) nsfwMode = 'hide'; // until the first-run question is answered; without storage it is never asked
   const isBlockedBoard = board => {
     if (!board) return false;
     if (board === 'g' && gayBarChoice !== '1') return true;
@@ -558,7 +562,7 @@
     .fav-actions { display: flex; gap: 8px; padding: 0 12px 12px; }
     .fav-actions button { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border-radius: 10px;
                           display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; font-weight: 600; }
-    .fav-del { background: #ff4d6d; color: #fff; }
+    .fav-del { background: #d42a4b; color: #fff; }
     .fav-cancel { background: var(--btn-bg); border: 1px solid var(--line); color: var(--fg); }
     .thumb { position: relative; width: 130px; height: 130px; margin: 8px 8px 0 0; padding: 0; border-radius: 10px; overflow: hidden; background: #8883; }
     .thumb img { width: 100%; height: 100%; object-fit: cover; }
@@ -647,11 +651,12 @@
   };
   syncTheme();
   const onSchemeChange = event => {
-    systemDark = Boolean(event.matches);
+    systemDark = askSystemDark ? askSystemDark() : Boolean(event.matches);
     if (themeMode === 'auto') syncTheme();
   };
   if (darkMql?.addEventListener) darkMql.addEventListener('change', onSchemeChange);
   else if (darkMql?.addListener) darkMql.addListener(onSchemeChange);
+  if (askSystemDark) addEventListener('karaSystemTheme', onSchemeChange); // sent by MainActivity.kt
   // A hold opens a thread under the finger, so the click of its release could land on the new panel. No click comes at all
   // when Android itself saw a long press, so the next touch ends the wait.
   let swallowClick = false;
@@ -714,8 +719,13 @@
   const KEEP_STYLES = ['color', 'background-color', 'font-weight', 'font-style', 'text-decoration', 'text-shadow'];
   const isPulse = node => node?.nodeName === 'STYLE' && /@keyframes\s+pulse/.test(node.textContent);
 
-  const threadOf = href => {
+  // http:// and www. addresses of the site lead to the same threads as its own links.
+  const siteUrl = href => {
     const u = safeUrl(href, location.href);
+    return isHttpUrl(u) && /^(www\.)?karachan\.org$/i.test(u.hostname) ? safeUrl(u.pathname + u.search + u.hash, location.origin) : u;
+  };
+  const threadOf = href => {
+    const u = siteUrl(href);
     return u && isSameOrigin(u) && u.pathname.includes('/res/') ? u.href.split('#')[0] : '';
   };
 
@@ -730,8 +740,8 @@
         to.append(make('br'));
       } else if (node.nodeName === 'A') {
         const rawHref = (node.getAttribute('href') || '').trim();
-        const u = safeUrl(rawHref, location.href);
-        if (isHttpUrl(u) && !isSameOrigin(u) && !/(^|\.)karachan\.org$/i.test(u.hostname)) {
+        const u = siteUrl(rawHref);
+        if (isHttpUrl(u) && !isSameOrigin(u)) {
           // MainActivity opens other sites in the browser, so the feed stays where it is.
           to.append(button(node.textContent, () => { location.href = u.href; }, 'ref'));
         } else {
@@ -913,12 +923,19 @@
     }
   }
 
+  // "Zapisz" and "Wszystkie" can want the same file at once; the second waits for the first.
+  const saving = new Map(); // url -> its running save
+  function saveOnce(url, el) {
+    if (!saving.has(url)) saving.set(url, saveFile(url, el).finally(() => saving.delete(url)));
+    return saving.get(url);
+  }
+
   // The button stays off until every file is done, so a second tap cannot save them twice.
   async function saveFiles(urls, el, name, iconName = 'download') {
     if (el.disabled) return;
     el.disabled = true;
     let failed = 0;
-    for (const url of urls) if (!await saveFile(url, el)) failed++;
+    for (const url of urls) if (!await saveOnce(url, el)) failed++;
     if (failed && urls.length > 1) replace(el, svgIcon('warn', 22), `Błędy: ${failed}`);
     setTimeout(() => {
       el.disabled = false;
@@ -983,7 +1000,9 @@
       range.addEventListener('pointercancel', releaseScrub);
       range.addEventListener('input', () => {
         if (Number.isFinite(el.duration) && el.duration > 0) {
-          el.currentTime = el.duration * Number(range.value) / 1000;
+          const to = el.duration * Number(range.value) / 1000;
+          el.currentTime = to;
+          time.textContent = `${clock(to)} / ${clock(el.duration)}`;
         }
       });
       el.addEventListener('timeupdate', () => {
@@ -1134,14 +1153,15 @@
         let books = loadBooks().filter(b => !(b.thread === threadKey && b.id === post.id));
         if (!exists) {
           const snippet = text ? plainText(el.querySelector('.text')).replace(/\s+/g, ' ').slice(0, 80) : (post.id || '');
-          books.unshift({ thread: threadKey, id: post.id, board: post.board, title: snippet });
+          books.unshift({ thread: threadKey, id: post.id, board: post.board, title: snippet, nsfw: Boolean(post.nsfw), spoiler: Boolean(post.spoiler) });
         }
+        const dropped = books.length > 100;
         storeBooks(books);
         if (exists) delete el.dataset.fav;
         else el.dataset.fav = '1';
         buzz();
         showHeart(!exists, x, y);
-        showNotice(exists ? 'Usunięto z ulubionych' : 'Dodano do ulubionych');
+        showNotice(exists ? 'Usunięto z ulubionych' : dropped ? 'Dodano do ulubionych. Najstarszy wpis usunięto (limit 100).' : 'Dodano do ulubionych');
       };
       const hasThread = Boolean(isSameOrigin(threadUrl) && isHttpUrl(threadUrl));
       const ignored = target => Boolean(target?.closest?.('button, .rail, .scrub, .ref, .spoiler, .more'));
@@ -1187,12 +1207,14 @@
         if (event.touches.length !== 1 || ignored(event.target)) { touchStart = null; return; }
         const t = event.touches[0];
         touchStart = { x: t.clientX, y: t.clientY, time: event.timeStamp };
-        if (hasThread && event.isTrusted && !(blurMedia && event.target.closest?.('.slide:not(.unblur)'))) {
+        if (event.isTrusted && !(blurMedia && event.target.closest?.('.slide:not(.unblur)'))) {
           const film = t.clientX > window.innerWidth / 2 ? [...el.querySelectorAll('video')].find(v => !v.paused) : null;
-          holdTimer = setTimeout(film ? () => {
-            holdReady = true;
-            holdTimer = setTimeout(boost, 400, film);
-          } : openHeld, 480);
+          if (film) {
+            holdTimer = setTimeout(() => {
+              holdReady = hasThread;
+              holdTimer = setTimeout(boost, 400, film);
+            }, 480);
+          } else if (hasThread) holdTimer = setTimeout(openHeld, 480);
         }
       }, { passive: true });
       el.addEventListener('touchmove', event => {
@@ -1288,6 +1310,11 @@
       };
       glideFrame = requestAnimationFrame(step);
     };
+    // A hold opens the thread under a finger that is still down; the rest of its movement must not move the feed behind it.
+    const covered = () => {
+      const layers = root.querySelectorAll('.layer');
+      return layers.length > 0 && !layers[layers.length - 1].contains(el);
+    };
     // Unfolded text scrolls by itself until it reaches its end.
     const innerScrolls = (node, dy) => {
       for (let n = node; n && n !== el; n = n.parentElement) {
@@ -1309,8 +1336,14 @@
       }
       const { clientX: x, clientY: y } = event.touches[0];
       swipe = { x, y, time: event.timeStamp, top: 0, start: 0, own: false, moves: [] };
-    }, { passive: true });
+    }, { passive: true, capture: true }); // before pinchZoom measures the picture
     el.addEventListener('touchmove', event => {
+      if (covered()) {
+        if (event.cancelable) event.preventDefault();
+        if (swipe?.own) glide(swipe.start);
+        swipe = null;
+        return;
+      }
       if (!swipe || event.touches.length !== 1) return;
       const { clientX: x, clientY: y } = event.touches[0];
       if (!swipe.own) {
@@ -1413,10 +1446,8 @@
       stopGlide();
       el.onscrollend = null;
       el.onscroll = null;
-      el.querySelectorAll('video').forEach(v => {
-        v.pause();
-        unloadMedia(v);
-      });
+      el.querySelectorAll('video').forEach(v => v.pause());
+      el.querySelectorAll('.slide > img, .slide > video').forEach(unloadMedia); // pictures would go on downloading too
     };
     return { el, add, destroy };
   }
@@ -1496,7 +1527,7 @@
     }, 300);
   };
 
-  let newestFirst = false;
+  let newestFirst = false; // the order last chosen, for the next thread opened
   // quotedId: opened from a >>quote, so go straight to that post; otherwise start at the top.
   async function openThread(post, quotedId) {
     const targetUrl = safeUrl(post.thread);
@@ -1505,7 +1536,8 @@
     const list = make('div', { className: 'posts' }, make('div', { className: 'row' }, 'Wczytywanie wątku…'));
     const title = make('strong', {}, 'Wątek');
     const closeBtn = onclick => make('button', { className: 'close-btn', ariaLabel: 'Zamknij', onclick }, svgIcon('close', 20));
-    const sort = button('', () => { newestFirst = !newestFirst; render(); }, 'sort-chip');
+    let newest = newestFirst;
+    const sort = button('', () => { newest = newestFirst = !newest; render(); }, 'sort-chip');
     let posts = [];
     let hiddenCount = 0;
     const hiddenIds = new Set();
@@ -1514,9 +1546,9 @@
     const rows = new Map();
     const byPostId = new Map();
     function render() {
-      sort.textContent = newestFirst ? 'Najnowsze ⇅' : 'Najstarsze ⇅';
+      sort.textContent = newest ? 'Najnowsze ⇅' : 'Najstarsze ⇅';
       const ordered = [...rows.values()];
-      if (newestFirst) ordered.reverse();
+      if (newest) ordered.reverse();
       if (ordered.length) replace(list, ...ordered);
       else if (loaded) replace(list, make('div', { className: 'row' }, 'Ten wątek nie ma postów albo został usunięty.'));
       list.scrollTop = 0;
@@ -1548,7 +1580,7 @@
           onlyGayHidden
             ? 'Ten wątek należy do działu /g/ (Gay Bar), który jest obecnie ukryty.'
             : `Ten wątek należy do działu /${threadBoard}/, który jest ukryty w trybie bez NSFW.`,
-          make('div', { className: 'tools' }, button(onlyGayHidden ? 'Pokaż dział /g/' : 'Wyłącz tryb bez NSFW', disableNsfwAndLoad))));
+          make('div', { className: 'tools' }, button(onlyGayHidden ? 'Pokaż dział /g/' : threadBoard === 'g' && gayBarChoice !== '1' ? 'Wyłącz tryb bez NSFW i pokaż dział /g/' : 'Wyłącz tryb bez NSFW', disableNsfwAndLoad))));
         return;
       }
       inFlight = true;
@@ -1580,10 +1612,11 @@
         rows.clear();
         byPostId.clear();
         const jump = (id, url) => {
+          // Post numbers repeat between boards, so a link to another thread is never looked up here.
+          if (url && url !== targetUrl.href) { openThread({ id, thread: url }, id); return; }
           const row = byPostId.get(id);
           if (!row) {
-            if (hiddenIds.has(id)) { showNotice(`Post >>${id} został ukryty przez filtr NSFW.`); return; }
-            if (url && url !== targetUrl.href) openThread({ id, thread: url }, id);
+            if (hiddenIds.has(id)) showNotice(`Post >>${id} został ukryty przez filtr NSFW.`);
             return;
           }
           const apply = () => {
@@ -1600,7 +1633,7 @@
           const row = make('div', { className: 'row' }, make('div', { className: 'meta' }, `${p.time} · ${p.id}`));
           if (p.html) row.append(postText(p, jump));
           for (const [url, thumb] of p.files) {
-            const tile = make('button', { className: 'thumb', onclick: () => openViewer(newestFirst ? [...posts].reverse() : posts, p, url, jump) },
+            const tile = make('button', { className: 'thumb', onclick: () => openViewer(newest ? [...posts].reverse() : posts, p, url, jump) },
               thumb ? make('img', { loading: 'lazy', src: thumb, alt: 'Miniatura' }) : 'Plik');
             if (isVideoUrl(url)) tile.append(make('span', {}, '▶ wideo'));
             row.append(tile);
@@ -1709,7 +1742,7 @@
       const saved = JSON.parse(own || localStorage.getItem(SAVED));
       if (!saved || typeof saved !== 'object') return null;
       if (!isBoardName(saved.board)) return null;
-      if (!Number.isFinite(saved.at) || Date.now() - saved.at < 0 || Date.now() - saved.at > KEEP_MS) return null;
+      if (!Number.isFinite(saved.at) || Math.abs(Date.now() - saved.at) > KEEP_MS) return null;
       if (!Array.isArray(saved.posts) || !saved.posts.length) return null;
       const posts = saved.posts.map(sanitizeSavedPost).filter(Boolean);
       if (!posts.length) return null;
@@ -1946,7 +1979,7 @@
           const visited = getVisited(board);
           const unvisited = [...known.values()].filter(u => !visited.has(u));
           if (!unvisited.length) { drainedBoards.add(board); return; }
-          const url = unvisited[Math.floor(Math.random() * unvisited.length)];
+          let url = unvisited[Math.floor(Math.random() * unvisited.length)];
           let doc = url === first ? firstDoc : null;
           if (!doc) {
             try {
@@ -1958,7 +1991,9 @@
                   if (href === url) known.delete(num);
                 }
               }
-              throw err;
+              if (!firstDoc || err.status === 401 || err.status === 403) throw err;
+              url = first; // the first page is already here
+              doc = firstDoc;
             }
             mergePagerLinks(known, doc, url, board);
           }
@@ -2018,11 +2053,13 @@
         const reasons = results.map(r => r.reason).filter(Boolean);
         const statusErr = reasons.find(e => e.status === 403 || e.status === 401);
         if (statusErr) throw statusErr; // stop hammering when terms/browser check expired
-        failure = reasons.find(e => e.status) || failure || reasons[0] || null;
+        const real = reasons.filter(e => e.status !== 404 && e.status !== 410); // a closed board or a page that is gone is no failure
+        failure = real.find(e => e.status) || failure || real[0] || null;
         if (reasons.length === boards.length && !reasons.some(e => e.status)) break; // no answer at all: other boards are on the same server
       }
       if (failure) throw failure;
-      throw Object.assign(new Error('brak postów'), { code: 'no_posts' });
+      const more = eligiblePool().length > 0 || inFlight.size > 0; // stopped by maxRounds, with pages still unread
+      throw Object.assign(new Error('brak postów'), { code: 'no_posts', more });
     }
 
     return { next };
@@ -2041,6 +2078,7 @@
       const badge = make('span', { className: 'board-pill' }, isRandom ? svgIcon('shuffle', 14) : code);
       const el = make('button', { className: 'board', onclick: () => pick(name) },
         badge, make('span', {}, title));
+      el.dataset.search = (isRandom ? 'losowe posty' : `${code} ${title}`).toLowerCase(); // not the note about hidden boards
       if (name === board) el.setAttribute('aria-current', 'page');
       return el;
     };
@@ -2053,11 +2091,13 @@
       spellcheck: false,
     });
     find.setAttribute('enterkeyhint', 'search');
+    const none = make('div', { className: 'row', hidden: true }, 'Brak pasujących działów.');
     find.addEventListener('input', () => {
       const q = find.value.trim().toLowerCase();
       for (const el of list.querySelectorAll('.board')) {
-        el.hidden = Boolean(q) && !el.textContent.toLowerCase().includes(q);
+        el.hidden = Boolean(q) && !el.dataset.search.includes(q);
       }
+      none.hidden = Boolean(list.querySelector('.board:not([hidden])'));
       for (const heading of list.querySelectorAll('h3')) {
         let any = false;
         for (let n = heading.nextElementSibling; n && n.tagName !== 'H3'; n = n.nextElementSibling) {
@@ -2066,7 +2106,7 @@
         heading.hidden = Boolean(q) && !any;
       }
     });
-    list.append(find, row(RANDOM, '', nsfwMode !== 'show' ? 'Losowe posty (bez ukrytych NSFW)' : (gayBarChoice !== '1' ? 'Losowe posty (bez /g/)' : 'Losowe posty ze wszystkich działów'), true));
+    list.append(find, none, row(RANDOM, '', nsfwMode !== 'show' ? 'Losowe posty (bez ukrytych NSFW)' : (gayBarChoice !== '1' ? 'Losowe posty (bez /g/)' : 'Losowe posty ze wszystkich działów'), true));
     for (const [group, boards] of Object.entries(GROUPS)) {
       const visibleBoards = Object.entries(boards).filter(([name]) => !isBlockedBoard(name));
       if (!visibleBoards.length) continue;
@@ -2089,10 +2129,7 @@
     let finished = false;
     let changedGayBar = false;
     const refreshAfter = () => {
-      const target = isBlockedBoard(board) ? RANDOM : board;
-      if (target !== board || nsfwMode !== 'show' || board === '*' || board === RANDOM || board === 'g' || board === 's') {
-        showBoard(target);
-      }
+      showBoard(isBlockedBoard(board) ? RANDOM : board);
     };
     const finish = () => {
       finished = true;
@@ -2155,7 +2192,11 @@
   }
 
   function openView(board) {
-    let dirty = false;
+    // Compared with the state at opening, so a setting changed and put back does not reload the feed.
+    const settings = () => [feedFilter, nsfwMode, hideSeen, gayBarChoice].join();
+    const before = settings();
+    let historyCleared = false;
+    const dirty = () => historyCleared || settings() !== before;
     let flushed = false;
     const scopeText = () => {
       if (board !== RANDOM) return `Tryb: /${board}/ (od najnowszych)`;
@@ -2207,7 +2248,6 @@
       [['all', 'Wszystko'], ['image', 'Obrazki'], ['video', 'Wideo'], ['text', 'Tekst']],
       feedFilter,
       name => {
-        if (feedFilter !== name) dirty = true;
         feedFilter = name;
         try { localStorage.karaFilter = name; } catch { /* storage off */ }
       },
@@ -2231,7 +2271,6 @@
       [['show', 'Brak'], ['hide', 'Ukryj'], ['strict', 'Maks']],
       nsfwMode,
       mode => {
-        if (nsfwMode !== mode) dirty = true;
         nsfwMode = mode;
         nsfwAsked = true;
         try {
@@ -2246,7 +2285,6 @@
 
     const seenRow = makeSwitchRow('Ukryj obejrzane', 'Pomija obejrzane wątki (także z nowymi odpowiedziami)', hideSeen, row => {
       hideSeen = !hideSeen;
-      dirty = true;
       try { localStorage.karaHideSeen = hideSeen ? '1' : '0'; } catch { /* storage off */ }
       row.setAttribute('aria-checked', hideSeen ? 'true' : 'false');
     });
@@ -2260,7 +2298,7 @@
     clearSeenRow.onclick = () => {
       clearAllSeen();
       current?.clearSeenMemory?.();
-      dirty = true;
+      historyCleared = true;
       clearSeenRow.querySelector('small').textContent = 'Zapamiętano: 0';
       showNotice('Wyczyszczono historię obejrzanych');
     };
@@ -2271,7 +2309,6 @@
         return;
       }
       gayBarChoice = gayBarChoice === '1' ? '0' : '1';
-      dirty = true;
       try { localStorage.karaGayBar = gayBarChoice; } catch { /* storage off */ }
       scopeHeading.textContent = scopeText();
       syncGayRow();
@@ -2327,16 +2364,16 @@
         }) : ''));
 
     const flush = () => {
-      if (flushed || !dirty) return;
+      if (flushed || !dirty()) return;
       flushed = true;
       if (!root.querySelector('.layer') && current) showBoard(isBlockedBoard(board) ? RANDOM : board);
     };
     const layer = make('div', { className: 'layer shade' }, make('section', { className: 'sheet' },
       make('header', {}, make('strong', {}, 'Ustawienia'), make('button', { className: 'close-btn', ariaLabel: 'Zamknij', onclick: () => goBack(flush) }, svgIcon('close', 20))), body));
     layer.onclick = event => { if (event.target === layer) goBack(flush); };
-    layer.skipSave = () => dirty;
+    layer.skipSave = dirty;
     layer.cleanup = () => {
-      if (flushed || !dirty) return;
+      if (flushed || !dirty()) return;
       setTimeout(flush, 0);
     };
     openLayer(layer);
@@ -2355,18 +2392,17 @@
     const render = () => {
       activeConfirm = null;
       const books = loadBooks();
-      const visibleBooks = books.filter(item => {
-        const b = item.board || boardOfThread(item.thread);
-        return !isBlockedBoard(b) && !(nsfwMode !== 'show' && NSFW_TEXT_RE.test(item.title || ''));
-      });
+      // Entries from before 2.34 have no nsfw flag, only the start of their text.
+      const visibleBooks = books.filter(item => !isNsfwPost({ ...item, nsfw: item.nsfw || NSFW_TEXT_RE.test(item.title || '') }));
       const hiddenBooks = books.length - visibleBooks.length;
+      const hiddenKind = nsfwMode === 'show' ? 'z /g/' : 'NSFW';
       titleEl.textContent = visibleBooks.length ? `Ulubione (${visibleBooks.length})` : 'Ulubione';
       const nodes = [];
       if (!visibleBooks.length) {
         nodes.push(make('div', { className: 'row' },
-          hiddenBooks > 0 ? `Brak widocznych zakładek (ukryto NSFW: ${hiddenBooks}).` : 'Brak ulubionych. Kliknij dwa razy na posta, aby go dodać.'));
+          hiddenBooks > 0 ? `Brak widocznych zakładek (ukryto ${hiddenKind}: ${hiddenBooks}).` : 'Brak ulubionych. Kliknij dwa razy na posta, aby go dodać.'));
       } else {
-        if (hiddenBooks > 0) nodes.push(make('div', { className: 'note' }, `Ukryto zakładek NSFW: ${hiddenBooks}`));
+        if (hiddenBooks > 0) nodes.push(make('div', { className: 'note' }, `Ukryto zakładek ${hiddenKind}: ${hiddenBooks}`));
         nodes.push(make('div', { className: 'fav-hint' }, 'Przytrzymaj wpis, aby usunąć z ulubionych'));
         const wrap = make('div', { className: 'fav-list' });
         for (const item of visibleBooks) {
@@ -2697,6 +2733,12 @@
         if (current !== state) return;
         observerPaused = true;
         more.disconnect();
+        if (error.code === 'no_posts' && error.more) {
+          replace(status, message(`Nie znaleziono jeszcze nowych postów${hiddenBySeen > 0 ? ` (ukryto obejrzane: ${hiddenBySeen})` : ''}.`,
+            button('Szukaj dalej', loadMore, 'primary'),
+            button('Losuj od nowa', resetRandom)));
+          return;
+        }
         if (error.code === 'no_posts') {
           say(hiddenBySeen > 0 ? `Wszystko tu już widziałeś (ukryto: ${hiddenBySeen}).` : 'Nie znaleziono nowych postów.', 'Losuj od nowa', resetRandom);
           return;
@@ -2728,8 +2770,8 @@
           setSession('karaSkipFeed', '1');
           location.reload();
         };
-        if (error.status >= 500) {
-          replace(status, message(`Serwer karachan.org zwrócił błąd (${error.message}).`,
+        if (error.status >= 500 || error.status === 401 || error.status === 403) {
+          replace(status, message(error.status >= 500 ? `Serwer karachan.org zwrócił błąd (${error.message}).` : `Nie udało się wczytać postów (${error.message}).`,
             button('Wczytaj ponownie', reload, 'primary'),
             button('Pokaż zwykłą stronę', showPlainSite)));
           return;

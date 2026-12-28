@@ -1,5 +1,6 @@
 package org.karafeed
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
@@ -41,6 +42,7 @@ import java.util.Locale
 import java.util.UUID
 
 private const val START = "https://karachan.org/s/"
+private const val HELD_URL = "heldUrl"
 private val SITE_ORIGINS = setOf("https://karachan.org", "https://www.karachan.org")
 private const val CRASH_WINDOW_MS = 60_000L
 private const val MAX_CRASH_RECREATES = 3
@@ -64,9 +66,11 @@ class MainActivity : Activity() {
     private var updateDialog: AlertDialog? = null
     private var downloadDialog: AlertDialog? = null
     private var pendingInstallApk: java.io.File? = null
-    private var waitingForInstallPermission = false
+    private var installOnResume = false // after the install permission screen, or a download that ended in the background
     private var requiredUpdate: AvailableUpdate? = null
     private var updateDismissedForSession = false
+    private var heldUrl: String? = null // waits until no update blocks the app
+    private var resumed = false
     private val isOfficialBuild by lazy { isOfficialSigningCert() }
     private var backCallback: OnBackInvokedCallback? = null
     private var webDestroyed = false
@@ -217,14 +221,27 @@ class MainActivity : Activity() {
             }
         }
         // After a restart feed.js returns to the saved place; the link that once opened the app is old by then.
-        web.loadUrl(if (savedInstanceState == null) launchUrl() else START)
+        heldUrl = if (savedInstanceState == null) launchUrl() else savedInstanceState.getString(HELD_URL) ?: START
         val currentVersion = currentVersionName()
         val savedUpdate = if (currentVersion != null) UpdateChecker.getRequiredUpdate(prefs, currentVersion) else null
-        if (savedUpdate != null && currentVersion != null) {
-            requiredUpdate = savedUpdate
-            showUpdateDialog(currentVersion, savedUpdate)
+        requiredUpdate = savedUpdate
+        syncPageWithUpdate()
+        if (savedUpdate != null && currentVersion != null) showUpdateDialog(currentVersion, savedUpdate)
+        checkForUpdates(manual = false) // also after a restart, which drops the result of a check still running
+    }
+
+    /** Nothing loads or plays behind an update that cannot be skipped. */
+    private fun syncPageWithUpdate() {
+        if (webDestroyed) return
+        if (requiredUpdate != null && isOfficialBuild) {
+            web.onPause()
+            return
         }
-        if (savedInstanceState == null) checkForUpdates(manual = false)
+        if (resumed) web.onResume()
+        heldUrl?.let {
+            heldUrl = null
+            web.loadUrl(it)
+        }
     }
 
     private fun isOfficialSigningCert(): Boolean {
@@ -276,6 +293,7 @@ class MainActivity : Activity() {
                     is UpdateCheckResult.Available -> {
                         val previous = requiredUpdate
                         requiredUpdate = result.update
+                        syncPageWithUpdate()
                         if (previous != null && previous != result.update && downloadDialog?.isShowing != true) {
                             updateDialog?.dismiss()
                             updateDialog = null
@@ -287,6 +305,7 @@ class MainActivity : Activity() {
                     }
                     is UpdateCheckResult.UpToDate -> {
                         requiredUpdate = null
+                        syncPageWithUpdate()
                         updateDismissedForSession = false
                         updateDialog?.dismiss()
                         updateDialog = null
@@ -456,14 +475,19 @@ class MainActivity : Activity() {
     }
 
     private fun launchPendingApk(currentVersion: String, update: AvailableUpdate, apkFile: java.io.File) {
+        if (!resumed) { // Android ignores a screen opened from the background
+            pendingInstallApk = apkFile
+            installOnResume = true
+            return
+        }
         try {
             val launched = UpdateInstaller.launchInstaller(this, apkFile)
             if (launched) {
                 pendingInstallApk = null
-                waitingForInstallPermission = false
+                installOnResume = false
             } else {
                 pendingInstallApk = apkFile
-                waitingForInstallPermission = true
+                installOnResume = true
                 Toast.makeText(
                     this,
                     "Zezwól aplikacji na instalowanie aktualizacji i wróć",
@@ -472,7 +496,7 @@ class MainActivity : Activity() {
             }
         } catch (e: Exception) {
             pendingInstallApk = null
-            waitingForInstallPermission = false
+            installOnResume = false
             Toast.makeText(this, e.message ?: "Nie można uruchomić instalatora", Toast.LENGTH_LONG).show()
             showUpdateDialog(currentVersion, update)
         }
@@ -489,8 +513,14 @@ class MainActivity : Activity() {
         setIntent(intent)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         val data = intent.data ?: return
-        if (!isSite(data) || webDestroyed || isFinishing || isDestroyed) return
-        web.loadUrl(data.toString())
+        if (!isSite(data) || isFinishing || isDestroyed) return
+        heldUrl = data.toString() // after a crash the next activity opens it
+        syncPageWithUpdate()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(HELD_URL, heldUrl)
     }
 
     private fun showLoadError(view: WebView, retryUrl: String, reason: CharSequence) {
@@ -589,7 +619,9 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (!webDestroyed) colorBars()
+        if (webDestroyed) return
+        colorBars()
+        web.evaluateJavascript("dispatchEvent(new Event('karaSystemTheme'))", null) // feed.js asks isSystemDark again
     }
 
     private fun handleBack() {
@@ -657,6 +689,9 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun isSystemDark(token: String): Boolean = valid(token) && this@MainActivity.isSystemDark()
+
+        @JavascriptInterface
         fun checkUpdates(token: String) {
             if (!valid(token)) return
             runOnUiThread {
@@ -685,6 +720,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        resumed = false
         if (!webDestroyed) web.onPause()
         // Cookies are written lazily; this keeps the accepted terms and browser check for the next launch.
         CookieManager.getInstance().flush()
@@ -694,11 +730,12 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        if (!webDestroyed) web.onResume()
+        resumed = true
+        syncPageWithUpdate()
         val req = requiredUpdate
         val currentVersion = currentVersionName()
-        if (waitingForInstallPermission) {
-            waitingForInstallPermission = false
+        if (installOnResume) {
+            installOnResume = false
             val pending = pendingInstallApk
             if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls() &&
                 req != null && currentVersion != null
@@ -716,6 +753,7 @@ class MainActivity : Activity() {
             } else {
                 requiredUpdate = null
                 UpdateChecker.clearRequiredUpdate(prefs)
+                syncPageWithUpdate()
             }
         }
     }
@@ -743,6 +781,7 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    @SuppressLint("GestureBackNavigation")
     @Deprecated("Used only on API 29-32; API 33+ uses OnBackInvokedCallback")
     override fun onBackPressed() {
         handleBack()

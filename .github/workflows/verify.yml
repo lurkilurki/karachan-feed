@@ -36,4 +36,4 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
-      - run: ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
+      - run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease
