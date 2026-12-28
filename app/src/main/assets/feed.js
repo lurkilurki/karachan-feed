@@ -427,7 +427,7 @@
       75% { background-color: #3F5666; color: #fff; }
       100% { background-color: #2F3440; color: #fff; }
     }
-    .zoom > .media { z-index: 1; overflow: hidden; }
+    .zoom > .media { z-index: 4; overflow: hidden; }
     .zoom > .info, .zoom > .rail { opacity: 0; }
     .caption .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     .big .caption .text { -webkit-line-clamp: 12; }
@@ -747,7 +747,7 @@
     el.addEventListener('touchstart', event => {
       if (event.touches.length !== 2 || from) return;
       const slideEl = currentSlide();
-      const mediaEl = slideEl?.querySelector('img, video');
+      const mediaEl = slideEl?.querySelector('img:not(.slide-bg), video');
       if (!mediaEl) return;
       if (event.cancelable) event.preventDefault();
       target = mediaEl;
@@ -1105,16 +1105,46 @@
         showHeart(!exists, x, y);
         showNotice(exists ? 'Usunięto z ulubionych' : 'Dodano do ulubionych');
       };
+      const hasThread = Boolean(isSameOrigin(threadUrl) && isHttpUrl(threadUrl));
       const ignored = target => Boolean(target?.closest?.('button, .rail, .scrub, .ref, .spoiler, .more'));
       let touchStart = null;
       let lastTap = null;
       let lastTouchToggle = 0;
+      let holdTimer = 0;
+      let holdFired = false;
+      const cancelHold = () => { clearTimeout(holdTimer); holdTimer = 0; };
+      el.addEventListener('click', event => {
+        if (!holdFired) return;
+        holdFired = false;
+        event.preventDefault();
+        event.stopPropagation();
+      }, true);
       el.addEventListener('touchstart', event => {
+        cancelHold();
         if (event.touches.length !== 1 || ignored(event.target)) { touchStart = null; return; }
         const t = event.touches[0];
         touchStart = { x: t.clientX, y: t.clientY, time: event.timeStamp };
+        holdFired = false;
+        if (hasThread && event.isTrusted && !(blurMedia && event.target.closest?.('.slide:not(.unblur)'))) {
+          holdTimer = setTimeout(() => {
+            holdTimer = 0;
+            if (!touchStart || !el.isConnected) return;
+            touchStart = null;
+            lastTap = null;
+            holdFired = true;
+            buzz();
+            openThread(post);
+          }, 480);
+        }
       }, { passive: true });
+      el.addEventListener('touchmove', event => {
+        if (!touchStart || event.touches.length !== 1) { cancelHold(); return; }
+        const t = event.touches[0];
+        if (Math.hypot(t.clientX - touchStart.x, t.clientY - touchStart.y) > 12) cancelHold();
+      }, { passive: true });
+      el.addEventListener('touchcancel', () => { cancelHold(); touchStart = null; }, { passive: true });
       el.addEventListener('touchend', event => {
+        cancelHold();
         if (!event.isTrusted || !touchStart || event.touches.length !== 0 || event.changedTouches.length !== 1) return;
         const start = touchStart;
         touchStart = null;
@@ -1929,7 +1959,7 @@
         heading.hidden = Boolean(q) && !any;
       }
     });
-    list.append(find, row(RANDOM, '', nsfwMode === 'show' ? 'Losowe posty ze wszystkich działów' : 'Losowe posty (bez ukrytych NSFW)', true));
+    list.append(find, row(RANDOM, '', nsfwMode !== 'show' ? 'Losowe posty (bez ukrytych NSFW)' : (gayBarChoice !== '1' ? 'Losowe posty (bez /g/)' : 'Losowe posty ze wszystkich działów'), true));
     for (const [group, boards] of Object.entries(GROUPS)) {
       const visibleBoards = Object.entries(boards).filter(([name]) => !isBlockedBoard(name));
       if (!visibleBoards.length) continue;
@@ -2020,9 +2050,12 @@
   function openView(board) {
     let dirty = false;
     let flushed = false;
-    const scopeText = () => (board === RANDOM
-      ? (nsfwMode === 'show' && gayBarChoice === '1' ? 'Tryb: Losowe (wszystkie działy)' : 'Tryb: Losowe (filtr NSFW włączony)')
-      : `Tryb: /${board}/ (od najnowszych)`);
+    const scopeText = () => {
+      if (board !== RANDOM) return `Tryb: /${board}/ (od najnowszych)`;
+      if (nsfwMode !== 'show') return 'Tryb: Losowe (filtr NSFW włączony)';
+      if (gayBarChoice !== '1') return 'Tryb: Losowe (bez /g/)';
+      return 'Tryb: Losowe (wszystkie działy)';
+    };
     const scopeHeading = make('h3', {}, scopeText());
 
     const makeSeg = (items, currentValue, onPick, useAriaCurrent = false) => {

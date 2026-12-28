@@ -252,6 +252,11 @@ try {
   await new Promise(done => setTimeout(done, 300));
   assert.equal(await js(`window.selected`), 0, 'a long press selects nothing');
   assert.deepEqual(await js(`[...new Set(all('.text, .meta, button').map(e => getComputedStyle(e).userSelect))]`), ['none']);
+  if (await js(`all('.layer').length > 0`)) {
+    await js(`history.back()`);
+    await until(`all('.layer').length === 0`);
+    await js(`hostCalls.length = 0`);
+  }
   if (await js(`${long}.clientHeight > 90`)) await js(`click('Zwiń')`);
 
   // Pictures far from the screen are released and come back.
@@ -334,11 +339,12 @@ try {
   await touch('touchStart', [150, 400]);
   await touch('touchStart', [150, 400], [250, 400]);
   for (let i = 1; i <= 10; i++) await touch('touchMove', [150 - i * 10, 400 - i * 5], [250 + i * 10, 400 - i * 5]);
-  assert.match(await js(`all('article')[0].querySelector('.slide > *').style.transform`), /translate\(0px, -50px\) scale\(3\)/);
+  assert.match(await js(`all('article')[0].querySelector('.slide img:not(.slide-bg)').style.transform`), /translate\(0px, -50px\) scale\(3\)/);
+  assert.equal(await js(`all('article')[0].querySelector('.slide-bg')?.style.transform || ''`), '', 'pinch never zooms the blurred backdrop');
   assert.equal(await js(`root.querySelector('.feed').scrollTop`), 0, 'the feed stays put while zooming');
   await shot('6-zoom.png');
   await touch('touchEnd');
-  assert.equal(await js(`all('article')[0].querySelector('.slide > *').style.transform`), '');
+  assert.equal(await js(`all('article')[0].querySelector('.slide img:not(.slide-bg)').style.transform`), '');
 
   // Saving hands over the exact bytes of the file on screen.
   // The page swaps the bridge and its methods for its own, to steal the save token.
@@ -569,6 +575,14 @@ try {
   await js(`click('Usuń')`);
   await until(`localStorage.karaBookmarks === '[]' && all('.layer .fav-card').length === 0`);
   assert.ok(!(await js(`all('article')[1].dataset.fav`)), 'deleting from Ulubione clears card favorite marker');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  // Long-pressing a feed card (480ms hold) opens its thread.
+  const holdPt = await js(`(() => { const r = all('article')[1].getBoundingClientRect(); return { x: r.x + r.width * 0.35, y: r.y + r.height * 0.3 }; })()`);
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: holdPt.x, y: holdPt.y, id: 0 }] });
+  await new Promise(done => setTimeout(done, 580));
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], after: 580 });
+  await until(`all('.layer').length === 1 && all('.row').length === 3`);
   await js(`history.back()`);
   await until(`all('.layer').length === 0`);
 
