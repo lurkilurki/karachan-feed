@@ -37,9 +37,12 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 private const val START = "https://karachan.org/s/"
 private const val HELD_URL = "heldUrl"
@@ -47,6 +50,13 @@ private val SITE_ORIGINS = setOf("https://karachan.org", "https://www.karachan.o
 private const val CRASH_WINDOW_MS = 60_000L
 private const val MAX_CRASH_RECREATES = 3
 private const val OFFICIAL_CERT_SHA256 = "d820955a1844683932131207f7dc13e6d1fd2764a9dfe55bee9d81d42546b676"
+private val WHITESPACE = Regex("\\s+")
+
+private enum class PendingInstallState {
+    NONE,
+    FROM_BACKGROUND_DOWNLOAD,
+    FROM_PERMISSION_SETTINGS,
+}
 
 private fun isSite(uri: Uri): Boolean {
     val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
@@ -66,17 +76,20 @@ class MainActivity : Activity() {
     private var updateDialog: AlertDialog? = null
     private var downloadDialog: AlertDialog? = null
     private var pendingInstallApk: java.io.File? = null
-    private var installOnResume = false // after the install permission screen, or a download that ended in the background
+    private var pendingInstallState = PendingInstallState.NONE
     private var requiredUpdate: AvailableUpdate? = null
     private var updateDismissedForSession = false
     private var heldUrl: String? = null // waits until no update blocks the app
+    private var lastMainFrameUrl: String? = null
+    private var lastSystemDark = false
+    private var recreateAfterDownload = false
     private var resumed = false
     private val isOfficialBuild by lazy { isOfficialSigningCert() }
     private var backCallback: OnBackInvokedCallback? = null
     private var webDestroyed = false
-    private val updateCheckRunning = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val updateDownloadRunning = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val updateDownloadCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val updateCheckRunning = AtomicBoolean(false)
+    private val updateDownloadRunning = AtomicBoolean(false)
+    private val updateDownloadCancelled = AtomicBoolean(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(themeStyleRes())
@@ -84,6 +97,7 @@ class MainActivity : Activity() {
         // Vertical only. Set before the window is shown, and again if a new link arrives.
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         volumeControlStream = AudioManager.STREAM_MUSIC
+        lastSystemDark = isSystemDark()
         // Android keeps this state when it stops the app in the background, but not after the user closes it.
         val returning = (savedInstanceState != null).toString()
         // Only a script that runs before the page's own can keep the save token from them, so older WebViews cannot save.
@@ -95,10 +109,12 @@ class MainActivity : Activity() {
             .replace("@ORIGINS@", SITE_ORIGINS.joinToString(" "))
         saver = MediaSaver(this, saveToken)
         if (savedInstanceState == null) {
+            val appContext = applicationContext
+            val localSaver = saver
             val hasPendingUpdate = currentVersionName()?.let { UpdateChecker.getRequiredUpdate(prefs, it) } != null
             Thread({
-                saver.cleanupOrphans()
-                if (!hasPendingUpdate) UpdateInstaller.cleanupOldApks(this)
+                localSaver.cleanupOrphans()
+                if (!hasPendingUpdate) UpdateInstaller.cleanupOldApks(appContext)
             }, "kara-startup-cleanup").apply {
                 isDaemon = true
                 start()
@@ -131,12 +147,13 @@ class MainActivity : Activity() {
             if (atDocumentStart) WebViewCompat.addDocumentStartJavaScript(this, feedScript, SITE_ORIGINS)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    if (!request.isForMainFrame || isSite(request.url)) return false
+                    if (!request.isForMainFrame) return !isSite(request.url)
+                    if (isSite(request.url)) return false
                     if (!request.hasGesture()) return true // only a tap may leave the app, never a script by itself
                     val scheme = request.url.scheme?.lowercase(Locale.ROOT)
                     if (scheme == "https" || scheme == "http" || scheme == "mailto" || scheme == "tel") {
                         try {
-                            startActivity(Intent(Intent.ACTION_VIEW, request.url))
+                            startActivity(Intent(Intent.ACTION_VIEW, request.url).addCategory(Intent.CATEGORY_BROWSABLE))
                         } catch (_: ActivityNotFoundException) {
                             Toast.makeText(this@MainActivity, "Brak aplikacji do otwarcia linku", Toast.LENGTH_SHORT).show()
                         }
@@ -144,15 +161,16 @@ class MainActivity : Activity() {
                     return true
                 }
 
-                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
+                    if (!url.isNullOrEmpty()) lastMainFrameUrl = url
                     saver.cancelActive()
                 }
 
                 // For older WebViews. Runs before the site's images load; feed.js itself waits for the HTML and starts only once.
-                override fun onPageCommitVisible(view: WebView, url: String) = startFeed(view, url)
+                override fun onPageCommitVisible(view: WebView, url: String?) = startFeed(view, url)
 
-                override fun onPageFinished(view: WebView, url: String) = startFeed(view, url)
+                override fun onPageFinished(view: WebView, url: String?) = startFeed(view, url)
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (!request.isForMainFrame || isFinishing || isDestroyed) return
@@ -163,15 +181,23 @@ class MainActivity : Activity() {
                 override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                     handler.cancel()
                     val badUrl = error.url ?: return
-                    if (isSite(Uri.parse(badUrl))) {
-                        showLoadError(view, START, "niezaufany certyfikat; sprawdź logowanie do Wi-Fi oraz datę w telefonie")
+                    val isMainFrame = view.url.isNullOrEmpty() || view.url == "about:blank" ||
+                        view.url == badUrl || lastMainFrameUrl == badUrl
+                    if (isMainFrame && isSite(Uri.parse(badUrl))) {
+                        showLoadError(view, badUrl, "niezaufany certyfikat; sprawdź logowanie do Wi-Fi oraz datę w telefonie")
                     }
                 }
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    saver.cancelActive()
                     webDestroyed = true
                     frame.removeView(view)
                     view.destroy()
+                    if (isFinishing || isDestroyed) return true
+                    if (updateDownloadRunning.get()) {
+                        recreateAfterDownload = true
+                        return true
+                    }
                     if (shouldThrottleRendererRecreate(detail.didCrash())) {
                         showRendererCrashDialog()
                     } else {
@@ -180,8 +206,10 @@ class MainActivity : Activity() {
                     return true
                 }
 
-                private fun startFeed(view: WebView, url: String) {
-                    if (!atDocumentStart && isSite(Uri.parse(url))) view.evaluateJavascript(feedScript, null)
+                private fun startFeed(view: WebView, url: String?) {
+                    if (!atDocumentStart && !url.isNullOrEmpty() && isSite(Uri.parse(url))) {
+                        view.evaluateJavascript(feedScript, null)
+                    }
                 }
             }
         }
@@ -240,6 +268,7 @@ class MainActivity : Activity() {
         if (resumed) web.onResume()
         heldUrl?.let {
             heldUrl = null
+            lastMainFrameUrl = it
             web.loadUrl(it)
         }
     }
@@ -281,40 +310,44 @@ class MainActivity : Activity() {
         }
         if (manual) Toast.makeText(this, "Sprawdzam aktualizacje…", Toast.LENGTH_SHORT).show()
         val appPrefs = prefs
+        val checkFlag = updateCheckRunning
+        val activityRef = WeakReference(this)
         Thread({
             val result = try {
                 UpdateChecker.check(appPrefs, currentVersion, force = manual)
             } finally {
-                updateCheckRunning.set(false)
+                checkFlag.set(false)
             }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
+            val act = activityRef.get() ?: return@Thread
+            act.runOnUiThread {
+                val a = activityRef.get() ?: return@runOnUiThread
+                if (a.isFinishing || a.isDestroyed) return@runOnUiThread
                 when (result) {
                     is UpdateCheckResult.Available -> {
-                        val previous = requiredUpdate
-                        requiredUpdate = result.update
-                        syncPageWithUpdate()
-                        if (previous != null && previous != result.update && downloadDialog?.isShowing != true) {
-                            updateDialog?.dismiss()
-                            updateDialog = null
-                            updateDismissedForSession = false
+                        val previous = a.requiredUpdate
+                        a.requiredUpdate = result.update
+                        a.syncPageWithUpdate()
+                        if (previous != null && previous != result.update && a.downloadDialog?.isShowing != true) {
+                            a.updateDialog?.dismiss()
+                            a.updateDialog = null
+                            a.updateDismissedForSession = false
                         }
-                        if (manual || !updateDismissedForSession) {
-                            showUpdateDialog(currentVersion, result.update)
+                        if (manual || !a.updateDismissedForSession) {
+                            a.showUpdateDialog(currentVersion, result.update)
                         }
                     }
                     is UpdateCheckResult.UpToDate -> {
-                        requiredUpdate = null
-                        syncPageWithUpdate()
-                        updateDismissedForSession = false
-                        updateDialog?.dismiss()
-                        updateDialog = null
+                        a.requiredUpdate = null
+                        a.syncPageWithUpdate()
+                        a.updateDismissedForSession = false
+                        a.updateDialog?.dismiss()
+                        a.updateDialog = null
                         if (manual) {
-                            Toast.makeText(this, "Masz najnowszą wersję (${result.currentVersion})", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(a, "Masz najnowszą wersję (${result.currentVersion})", Toast.LENGTH_SHORT).show()
                         }
                     }
                     is UpdateCheckResult.Failed -> if (manual) {
-                        Toast.makeText(this, "Nie udało się sprawdzić aktualizacji (${result.reason})", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(a, "Nie udało się sprawdzić aktualizacji (${result.reason})", Toast.LENGTH_SHORT).show()
                     }
                     UpdateCheckResult.Skipped -> Unit
                 }
@@ -332,8 +365,9 @@ class MainActivity : Activity() {
         if (!mandatory && errorDialog?.isShowing == true) return
         errorDialog?.dismiss()
         errorDialog = null
-        // Android refuses the official APK over a build signed with another key.
-        val canDirectDownload = mandatory && update.apkUrl != null && UpdateChecker.isAllowedApkUrl(update.apkUrl)
+        // Android refuses the official APK over a build signed with another key, and in-app download requires SHA-256.
+        val canDirectDownload = mandatory && update.apkUrl != null &&
+            UpdateChecker.isAllowedApkUrl(update.apkUrl) && !update.apkSha256.isNullOrBlank()
         val builder = AlertDialog.Builder(this)
             .setTitle(if (mandatory) "Wymagana aktualizacja: ${update.version}" else "Dostępna nowa wersja: ${update.version}")
             .setMessage(
@@ -377,7 +411,7 @@ class MainActivity : Activity() {
     private fun openReleaseInBrowser(url: String): Boolean {
         if (!UpdateChecker.isAllowedReleaseUrl(url)) return false
         return try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
             true
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, "Brak aplikacji do otwarcia linku", Toast.LENGTH_SHORT).show()
@@ -415,55 +449,81 @@ class MainActivity : Activity() {
             .setCancelable(false)
             .show()
 
+        val appContext = applicationContext
+        val runningFlag = updateDownloadRunning
+        val cancelledFlag = updateDownloadCancelled
+        val activityRef = WeakReference(this)
+        val barRef = WeakReference(bar)
+        val statusRef = WeakReference(statusText)
         Thread({
             val result = try {
                 UpdateInstaller.downloadAndVerify(
-                    context = applicationContext,
+                    context = appContext,
                     update = update,
                     currentVersion = currentVersion,
                     onProgress = { pct ->
-                        runOnUiThread {
-                            if (downloadDialog?.isShowing == true) {
-                                bar.isIndeterminate = false
-                                bar.progress = pct
-                                statusText.text = "Pobieranie wersji ${update.version}: $pct%"
+                        val act = activityRef.get() ?: return@downloadAndVerify
+                        act.runOnUiThread {
+                            val a = activityRef.get() ?: return@runOnUiThread
+                            if (a.downloadDialog?.isShowing == true) {
+                                barRef.get()?.apply {
+                                    isIndeterminate = false
+                                    progress = pct
+                                }
+                                statusRef.get()?.text = "Pobieranie wersji ${update.version}: $pct%"
                             }
                         }
                     },
-                    isCancelled = { updateDownloadCancelled.get() },
+                    isCancelled = { cancelledFlag.get() },
                 )
             } finally {
-                updateDownloadRunning.set(false)
+                runningFlag.set(false)
             }
-            runOnUiThread {
-                downloadDialog?.dismiss()
-                downloadDialog = null
-                if (isFinishing || isDestroyed) return@runOnUiThread
+            val act = activityRef.get() ?: return@Thread
+            act.runOnUiThread {
+                val a = activityRef.get() ?: return@runOnUiThread
+                a.downloadDialog?.dismiss()
+                a.downloadDialog = null
+                if (a.isFinishing || a.isDestroyed) return@runOnUiThread
                 when (result) {
-                    is UpdateDownloadResult.Ready -> launchPendingApk(currentVersion, update, result.apkFile)
-                    UpdateDownloadResult.Cancelled -> Unit
+                    is UpdateDownloadResult.Ready -> {
+                        a.recreateAfterDownload = false
+                        a.launchPendingApk(currentVersion, update, result.apkFile)
+                    }
+                    UpdateDownloadResult.Cancelled -> {
+                        if (a.recreateAfterDownload) {
+                            a.recreateAfterDownload = false
+                            a.recreate()
+                        }
+                    }
                     is UpdateDownloadResult.Failed -> {
-                        errorDialog?.dismiss()
-                        errorDialog = AlertDialog.Builder(this)
+                        if (a.recreateAfterDownload) {
+                            a.recreateAfterDownload = false
+                            Toast.makeText(a, "Nie udało się pobrać aktualizacji (${result.reason})", Toast.LENGTH_LONG).show()
+                            a.recreate()
+                            return@runOnUiThread
+                        }
+                        a.errorDialog?.dismiss()
+                        a.errorDialog = AlertDialog.Builder(a)
                             .setTitle("Nie udało się pobrać aktualizacji")
                             .setMessage("Powód: ${result.reason}.")
                             .setPositiveButton("Spróbuj ponownie") { _, _ ->
-                                errorDialog = null
-                                startUpdateDownload(currentVersion, requiredUpdate ?: update)
+                                a.errorDialog = null
+                                a.startUpdateDownload(currentVersion, a.requiredUpdate ?: update)
                             }
                             .setNeutralButton("Otwórz w przeglądarce") { _, _ ->
-                                errorDialog = null
-                                val target = requiredUpdate ?: update
-                                if (!openReleaseInBrowser(target.releaseUrl)) {
-                                    showUpdateDialog(currentVersion, target)
+                                a.errorDialog = null
+                                val target = a.requiredUpdate ?: update
+                                if (!a.openReleaseInBrowser(target.releaseUrl)) {
+                                    a.showUpdateDialog(currentVersion, target)
                                 }
                             }
-                            .setNegativeButton(if (isOfficialBuild) "Zamknij aplikację" else "Zamknij") { _, _ ->
-                                errorDialog = null
-                                if (isOfficialBuild) finish()
-                                else updateDismissedForSession = true
+                            .setNegativeButton(if (a.isOfficialBuild) "Zamknij aplikację" else "Zamknij") { _, _ ->
+                                a.errorDialog = null
+                                if (a.isOfficialBuild) a.finish()
+                                else a.updateDismissedForSession = true
                             }
-                            .setCancelable(!isOfficialBuild)
+                            .setCancelable(!a.isOfficialBuild)
                             .show()
                     }
                 }
@@ -477,33 +537,35 @@ class MainActivity : Activity() {
     private fun launchPendingApk(currentVersion: String, update: AvailableUpdate, apkFile: java.io.File) {
         if (!resumed) { // Android ignores a screen opened from the background
             pendingInstallApk = apkFile
-            installOnResume = true
+            pendingInstallState = PendingInstallState.FROM_BACKGROUND_DOWNLOAD
             return
         }
-        try {
-            val launched = UpdateInstaller.launchInstaller(this, apkFile)
-            if (launched) {
+        when (val result = UpdateInstaller.launchInstaller(this, apkFile)) {
+            UpdateInstallResult.Launched -> {
                 pendingInstallApk = null
-                installOnResume = false
-            } else {
+                pendingInstallState = PendingInstallState.NONE
+            }
+            UpdateInstallResult.OpenedSettings -> {
                 pendingInstallApk = apkFile
-                installOnResume = true
+                pendingInstallState = PendingInstallState.FROM_PERMISSION_SETTINGS
                 Toast.makeText(
                     this,
                     "Zezwól aplikacji na instalowanie aktualizacji i wróć",
                     Toast.LENGTH_LONG,
                 ).show()
             }
-        } catch (e: Exception) {
-            pendingInstallApk = null
-            installOnResume = false
-            Toast.makeText(this, e.message ?: "Nie można uruchomić instalatora", Toast.LENGTH_LONG).show()
-            showUpdateDialog(currentVersion, update)
+            is UpdateInstallResult.Failed -> {
+                pendingInstallApk = null
+                pendingInstallState = PendingInstallState.NONE
+                Toast.makeText(this, result.reason, Toast.LENGTH_LONG).show()
+                showUpdateDialog(currentVersion, update)
+            }
         }
     }
 
     /** Launcher opens the board. A karachan.org link from outside opens that exact page. */
     private fun launchUrl(): String {
+        if (intent?.action != Intent.ACTION_VIEW) return START
         val data = intent?.data ?: return START
         return if (isSite(data)) data.toString() else START
     }
@@ -512,8 +574,13 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        if (intent.action != Intent.ACTION_VIEW) return
         val data = intent.data ?: return
         if (!isSite(data) || isFinishing || isDestroyed) return
+        if (!webDestroyed && !(isOfficialBuild && requiredUpdate != null)) {
+            errorDialog?.dismiss()
+            errorDialog = null
+        }
         heldUrl = data.toString() // after a crash the next activity opens it
         syncPageWithUpdate()
     }
@@ -531,7 +598,10 @@ class MainActivity : Activity() {
             .setMessage("Nie udało się połączyć z karachan.org ($reason).")
             .setPositiveButton("Spróbuj ponownie") { _, _ ->
                 errorDialog = null
-                if (!webDestroyed && !isFinishing && !isDestroyed) view.loadUrl(retryUrl)
+                if (!webDestroyed && !isFinishing && !isDestroyed) {
+                    lastMainFrameUrl = retryUrl
+                    view.loadUrl(retryUrl)
+                }
             }
             .setNegativeButton("Zamknij") { _, _ ->
                 errorDialog = null
@@ -542,7 +612,7 @@ class MainActivity : Activity() {
     }
 
     private fun shouldThrottleRendererRecreate(didCrash: Boolean): Boolean {
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val key = if (didCrash) "renderer_crashes" else "renderer_kills"
         val recent = prefs.getString(key, "")
             .orEmpty()
@@ -604,6 +674,7 @@ class MainActivity : Activity() {
         // Android 15 and later ignore these and show the window background instead.
         window.statusBarColor = color
         window.navigationBarColor = color
+        window.isNavigationBarContrastEnforced = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val darkIcons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -619,6 +690,9 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        val dark = isSystemDark()
+        if (dark == lastSystemDark) return
+        lastSystemDark = dark
         if (webDestroyed) return
         colorBars()
         web.evaluateJavascript("dispatchEvent(new Event('karaSystemTheme'))", null) // feed.js asks isSystemDark again
@@ -632,7 +706,7 @@ class MainActivity : Activity() {
         when {
             web.canGoBack() -> web.goBack()
             // WebView skips a panel that opened without a touch, such as the thread of a link; the page can still close it.
-            else -> web.evaluateJavascript("history.state?.layer ? (history.back(), 1) : 0") { closed ->
+            else -> web.evaluateJavascript("(history.state && history.state.layer) ? (history.back(), 1) : 0") { closed ->
                 if (!isFinishing && !isDestroyed && closed != "1") moveTaskToBack(true)
             }
         }
@@ -641,16 +715,29 @@ class MainActivity : Activity() {
     /** Page-driven vibration, confirmation, theme, updates, and link settings. Same token rule as MediaSaver. */
     inner class Host {
         private val tokenBytes = saveToken.toByteArray(Charsets.UTF_8)
-        private var lastToast = 0L
+        private val lastToast = AtomicLong(0L)
+        private val lastHaptic = AtomicLong(0L)
+        private val lastSetTheme = AtomicLong(0L)
+        private val lastCheckUpdates = AtomicLong(0L)
+        private val lastOpenLinkSettings = AtomicLong(0L)
 
         private fun valid(token: String?): Boolean {
             if (token.isNullOrEmpty()) return false
             return MessageDigest.isEqual(tokenBytes, token.toByteArray(Charsets.UTF_8))
         }
 
+        private fun allowRate(last: AtomicLong, minGapMs: Long): Boolean {
+            val now = SystemClock.uptimeMillis()
+            while (true) {
+                val prev = last.get()
+                if (prev != 0L && now - prev < minGapMs) return false
+                if (last.compareAndSet(prev, now)) return true
+            }
+        }
+
         @JavascriptInterface
         fun haptic(token: String) {
-            if (!valid(token)) return
+            if (!valid(token) || !allowRate(lastHaptic, 50L)) return
             runOnUiThread {
                 if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
                 web.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
@@ -660,11 +747,8 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun toast(token: String, message: String) {
             if (!valid(token)) return
-            val clean = message.replace(Regex("\\s+"), " ").trim().take(80)
-            if (clean.isEmpty()) return
-            val now = SystemClock.uptimeMillis()
-            if (now - lastToast < 400) return
-            lastToast = now
+            val clean = message.replace(WHITESPACE, " ").trim().take(80)
+            if (clean.isEmpty() || !allowRate(lastToast, 400L)) return
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
                     Toast.makeText(this@MainActivity, clean, Toast.LENGTH_SHORT).show()
@@ -674,7 +758,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun setTheme(token: String, name: String) {
-            if (!valid(token)) return
+            if (!valid(token) || !allowRate(lastSetTheme, 200L)) return
             val clean = when (name) {
                 "auto", "roach", "roach-dark", "stars" -> name
                 else -> "auto"
@@ -693,7 +777,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun checkUpdates(token: String) {
-            if (!valid(token)) return
+            if (!valid(token) || !allowRate(lastCheckUpdates, 1000L)) return
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) checkForUpdates(manual = true)
             }
@@ -702,7 +786,7 @@ class MainActivity : Activity() {
         /** Android 12+ sends site links to the browser until the user allows them here; only the site's owner could verify them. */
         @JavascriptInterface
         fun openLinkSettings(token: String) {
-            if (!valid(token)) return
+            if (!valid(token) || !allowRate(lastOpenLinkSettings, 1000L)) return
             val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
             } else {
@@ -734,12 +818,16 @@ class MainActivity : Activity() {
         syncPageWithUpdate()
         val req = requiredUpdate
         val currentVersion = currentVersionName()
-        if (installOnResume) {
-            installOnResume = false
+        val installState = pendingInstallState
+        if (installState != PendingInstallState.NONE) {
+            pendingInstallState = PendingInstallState.NONE
             val pending = pendingInstallApk
-            if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls() &&
-                req != null && currentVersion != null
-            ) {
+            val canProceed = when (installState) {
+                PendingInstallState.FROM_BACKGROUND_DOWNLOAD -> true
+                PendingInstallState.FROM_PERMISSION_SETTINGS -> packageManager.canRequestPackageInstalls()
+                PendingInstallState.NONE -> false
+            }
+            if (pending != null && pending.exists() && canProceed && req != null && currentVersion != null) {
                 launchPendingApk(currentVersion, req, pending)
                 return
             }
@@ -775,6 +863,9 @@ class MainActivity : Activity() {
         saver.abandon()
         if (!webDestroyed) {
             webDestroyed = true
+            web.stopLoading()
+            web.removeJavascriptInterface("KaraSaver")
+            web.removeJavascriptInterface("KaraHost")
             frame.removeView(web)
             web.destroy()
         }

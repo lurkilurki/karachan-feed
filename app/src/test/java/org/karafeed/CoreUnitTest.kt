@@ -22,6 +22,11 @@ class CoreUnitTest {
         assertFalse(UpdateChecker.isNewer("2.12", "2.12"))
         assertFalse(UpdateChecker.isNewer("2.11", "2.12"))
         assertFalse(UpdateChecker.isNewer("2.13-rc1", "2.12"))
+        // Overflow / overly long version segments must be rejected, never silently dropped.
+        assertNull(UpdateChecker.normalizeVersion("9999999999.35"))
+        assertNull(UpdateChecker.normalizeVersion("1234567.1"))
+        assertFalse(UpdateChecker.isNewer("9999999999.35", "2.34"))
+        assertEquals("123456.1", UpdateChecker.normalizeVersion("123456.1"))
     }
 
     @Test
@@ -159,6 +164,11 @@ class CoreUnitTest {
         assertNull(MediaSaver.sanitizeFileName(".hidden.png"))
         assertNull(MediaSaver.sanitizeFileName("a..b.png"))
         assertNull(MediaSaver.sanitizeFileName("vector.svg"))
+        assertNull(MediaSaver.sanitizeFileName("UPPER.SVG"))
+        assertNull(MediaSaver.sanitizeFileName("../evil.jpg"))
+        assertNull(MediaSaver.sanitizeFileName("..\\evil.jpg"))
+        assertEquals("dir_pic.png" to "png", MediaSaver.sanitizeFileName("dir/pic.png"))
+        assertEquals("media.jpg" to "jpg", MediaSaver.sanitizeFileName("___.jpg"))
         assertNull(MediaSaver.sanitizeFileName("noext"))
         val longName = "a".repeat(120) + ".png"
         val sanitized = MediaSaver.sanitizeFileName(longName)
@@ -186,5 +196,33 @@ class CoreUnitTest {
         assertEquals("video/webm", MediaSaver.detectMime("video", webm, webm.size))
         assertNull(MediaSaver.detectMime("image", webm, webm.size))
         assertNull(MediaSaver.detectMime("image", html, html.size))
+
+        // Stricter BMP & MP4/MOV magic-byte checks + GIF/WebP/OGV coverage.
+        val validBmp = byteArrayOf(
+            'B'.code.toByte(), 'M'.code.toByte(), 0x36, 0, 0, 0,
+            0, 0, 0, 0, 0x36, 0, 0, 0,
+            40, 0, 0, 0,
+        )
+        val shortBmp = byteArrayOf('B'.code.toByte(), 'M'.code.toByte())
+        val badReservedBmp = validBmp.copyOf().apply { this[6] = 1 }
+        val badDibBmp = validBmp.copyOf().apply { this[14] = 99 }
+        assertEquals("image/bmp", MediaSaver.detectMime("image", validBmp, validBmp.size, "bmp"))
+        assertNull(MediaSaver.detectMime("image", shortBmp, shortBmp.size, "bmp"))
+        assertNull(MediaSaver.detectMime("image", badReservedBmp, badReservedBmp.size, "bmp"))
+        assertNull(MediaSaver.detectMime("image", badDibBmp, badDibBmp.size, "bmp"))
+
+        val badBoxMp4 = byteArrayOf(0, 0, 0, 4, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'i'.code.toByte(), 's'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte())
+        val badBrandMp4 = byteArrayOf(0, 0, 0, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'e'.code.toByte(), 'v'.code.toByte(), 'i'.code.toByte(), 'l'.code.toByte())
+        val qtMov = byteArrayOf(0, 0, 0, 0x14, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'q'.code.toByte(), 't'.code.toByte(), ' '.code.toByte(), ' '.code.toByte())
+        assertNull(MediaSaver.detectMime("video", badBoxMp4, badBoxMp4.size, "mp4"))
+        assertNull(MediaSaver.detectMime("video", badBrandMp4, badBrandMp4.size, "mp4"))
+        assertEquals("video/quicktime", MediaSaver.detectMime("video", qtMov, qtMov.size, "mov"))
+
+        val gif = byteArrayOf('G'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), '8'.code.toByte(), '9'.code.toByte(), 'a'.code.toByte(), 1, 0, 1, 0, 0, 0)
+        val webp = byteArrayOf('R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte(), 0x10, 0, 0, 0, 'W'.code.toByte(), 'E'.code.toByte(), 'B'.code.toByte(), 'P'.code.toByte())
+        val ogv = byteArrayOf('O'.code.toByte(), 'g'.code.toByte(), 'g'.code.toByte(), 'S'.code.toByte(), 0, 2, 0, 0, 0, 0, 0, 0)
+        assertEquals("image/gif", MediaSaver.detectMime("image", gif, gif.size, "gif"))
+        assertEquals("image/webp", MediaSaver.detectMime("image", webp, webp.size, "webp"))
+        assertEquals("video/ogg", MediaSaver.detectMime("video", ogv, ogv.size, "ogv"))
     }
 }

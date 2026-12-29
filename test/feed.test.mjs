@@ -1,12 +1,14 @@
 // Runs feed.js in headless Chrome against a made-up board. Usage: node test/feed.test.mjs [screenshot folder]
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = process.env.CHROME
+  || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync)
+  || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const shots = process.argv[2];
 const feedJs = readFileSync(new URL('../app/src/main/assets/feed.js', import.meta.url), 'utf8');
 // Android writes whether it is coming back into the script; here the page's storage stands in for it.
@@ -103,14 +105,16 @@ const server = http.createServer((req, res) => {
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const profile = mkdtempSync(join(tmpdir(), 'kara-'));
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
-  ...(process.env.CI ? ['--no-sandbox'] : []), // GitHub's Ubuntu blocks Chrome's sandbox; only the made-up board is opened
-  'about:blank']);
+let chrome;
 try {
+  chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+    ...(process.env.CI ? ['--no-sandbox'] : []), // GitHub's Ubuntu blocks Chrome's sandbox; only the made-up board is opened
+    'about:blank']);
   const debug = await new Promise((done, fail) => {
     let log = '';
+    chrome.on('error', err => fail(new Error(`Failed to launch Chrome (${CHROME}): ${err.message}`)));
     chrome.stderr.on('data', d => { log += d; const m = log.match(/127\.0\.0\.1:\d+/); if (m) done(m[0]); });
-    chrome.on('exit', () => fail(new Error(log)));
+    chrome.on('exit', () => fail(new Error(log || `Chrome exited before exposing DevTools port`)));
   });
   const target = (await (await fetch(`http://${debug}/json`)).json()).find(t => t.type === 'page');
   const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -1012,17 +1016,19 @@ try {
     expired = '';
 
     // Losowe that found nothing yet, with pages left, can go on. The closed /noc/ is no error.
-    await restart('/s/', `localStorage.clear(); localStorage.karaFilter = 'image'; sessionStorage.karaBoard = 'z'`).catch(() => {});
+    await js(`(() => { localStorage.clear(); localStorage.karaNsfw = 'hide'; localStorage.karaFilter = 'image'; sessionStorage.karaBoard = 'z'; window.oldPage = true; })()`);
+    await send('Page.navigate', { url: `${origin}/s/` });
+    await until(`!window.oldPage && Boolean(root.querySelector('nav'))`);
     const loadsBefore = randomRequests.length;
     await js(`click('Losowe')`);
-    await until(`all('button').some(b => b.textContent === 'Szukaj dalej') || all('article').length > 0`, 200);
-    if (await js(`all('article').length === 0`)) {
-      const loads = randomRequests.length;
-      await js(`click('Szukaj dalej')`);
-      await until(`root.textContent.includes('Wczytywanie') || all('button').some(b => b.textContent === 'Szukaj dalej')`);
-      await pause(500);
-      assert.ok(randomRequests.length > loads && loads > loadsBefore, 'the search goes on');
-    }
+    await until(`all('button').some(b => b.textContent === 'Szukaj dalej')`, 200);
+    assert.equal(await js(`all('article').length`), 0, 'empty random filter shows Szukaj dalej with 0 articles');
+    const loads = randomRequests.length;
+    assert.ok(loads > loadsBefore, 'initial random search fetched boards');
+    await js(`click('Szukaj dalej')`);
+    await until(`all('button').some(b => b.textContent === 'Szukaj dalej')`, 200);
+    await pause(300);
+    assert.ok(randomRequests.length > loads, 'Szukaj dalej triggers additional random requests');
     await fresh();
   }
 
@@ -1556,13 +1562,59 @@ try {
   server.removeAllListeners('request');
   server.on('request', prevHandler217);
 
+  // Regression tests for v2.34 ultrareview fixes:
+  // R1. .problem and blur-media ::after z-index stay above .slide > img/video (z-index: 1).
+  await js(`(() => { root.querySelector('.feed')?.remove(); localStorage.clear(); localStorage.karaNsfw = 'show'; localStorage.karaBlurMedia = '1'; sessionStorage.karaBoard = 's'; window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length >= 3`);
+  const blurCheck = await js(`(() => {
+    const mediaZ = Number(getComputedStyle(root.querySelector('.slide > img, .slide > video')).zIndex) || 0;
+    const blurAfterZ = Number(getComputedStyle(root.querySelector('.slide:not(.unblur)'), '::after').zIndex) || 0;
+    return { mediaZ, blurAfterZ };
+  })()`);
+  assert.ok(blurCheck.blurAfterZ > blurCheck.mediaZ, `blur-media ::after z-index (${blurCheck.blurAfterZ}) must exceed media z-index (${blurCheck.mediaZ})`);
+  await js(`(() => { const v = root.querySelector('.slide video'); v.closest('article').scrollIntoView(); v.click(); })()`);
+  await until(`all('.problem').length >= 1`);
+  const problemZ = await js(`Number(getComputedStyle(root.querySelector('.problem')).zIndex) || 0`);
+  assert.ok(problemZ > blurCheck.mediaZ, `.problem z-index (${problemZ}) must exceed media z-index (${blurCheck.mediaZ})`);
+
+  // R2. Scrubber releases dataset.drag on change / lostpointercapture.
+  const dragReleased = await js(`(() => {
+    const input = root.querySelector('.scrub input');
+    if (!input) return false;
+    input.dispatchEvent(new Event('pointerdown'));
+    const set = input.dataset.drag === '1';
+    input.dispatchEvent(new Event('change'));
+    const clearedOnChange = !input.dataset.drag;
+    input.dispatchEvent(new Event('pointerdown'));
+    input.dispatchEvent(new Event('lostpointercapture'));
+    const clearedOnLost = !input.dataset.drag;
+    return set && clearedOnChange && clearedOnLost;
+  })()`);
+  assert.equal(dragReleased, true, 'scrubber clears dataset.drag on change and lostpointercapture');
+
+  // R3. Relative #p123 anchor in a thread resolves against post.thread, not location.href.
+  const origRes9 = pages['/s/res/9.html'];
+  pages['/s/res/9.html'] = `<div class="thread">${post(9, 9, file('b.png') + text('OP 9'))}${post(9, 99, text('<a href="#p9">&gt;&gt;9</a>'))}</div>${terms}`;
+  await js(`(() => { root.querySelector('.feed')?.remove(); localStorage.clear(); localStorage.karaNsfw = 'show'; sessionStorage.karaBoard = 's'; window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/res/1.html` });
+  await until(`!window.oldPage && all('.layer').length === 1`);
+  await js(`all('.layer .ref').find(b => b.textContent === '>>9').click()`);
+  await until(`all('.layer').length === 2 && all('.layer')[1].textContent.includes('OP 9')`);
+  await js(`all('.layer')[1].querySelector('.ref').click()`);
+  await pause(250);
+  assert.equal(await js(`all('.layer').length`), 2, 'relative #p9 anchor jumps inside thread 9 instead of opening location.href thread 1');
+  pages['/s/res/9.html'] = origRes9;
+
   console.log('feed test passed');
 } finally {
-  chrome.removeAllListeners('exit');
-  if (chrome.exitCode === null && chrome.signalCode === null) { // a Chrome that never started sends no second exit event
-    const gone = new Promise(done => chrome.on('exit', done));
-    chrome.kill();
-    await gone;
+  if (chrome) {
+    chrome.removeAllListeners('exit');
+    if (chrome.exitCode === null && chrome.signalCode === null) { // a Chrome that never started sends no second exit event
+      const gone = new Promise(done => chrome.on('exit', done));
+      chrome.kill();
+      await gone;
+    }
   }
   server.close();
   try { rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); } catch { /* a Chrome helper still writes there; it is only a temporary folder */ }
