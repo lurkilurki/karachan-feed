@@ -44,7 +44,7 @@ object UpdateChecker {
     private const val KEY_REQUIRED_APK_URL = "update_required_apk_url"
     private const val KEY_REQUIRED_APK_SHA256 = "update_required_apk_sha256"
 
-    private val VERSION_PATTERN = Regex("^(\\d+(?:\\.\\d+){0,3})$")
+    private val VERSION_PATTERN = Regex("^(\\d{1,6}(?:\\.\\d{1,6}){0,3})$")
     private val RELEASE_PATH_PATTERN = Regex("^/$REPO_PATH/releases/(?:latest|tag/[A-Za-z0-9._-]+)$")
     private val RELEASE_TAG_PATH_PATTERN = Regex("^/$REPO_PATH/releases/tag/([A-Za-z0-9._-]+)$")
     private val APK_DOWNLOAD_PATH_PATTERN = Regex("^/$REPO_PATH/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\.apk$")
@@ -58,8 +58,8 @@ object UpdateChecker {
 
     /** Returns true when candidate is strictly newer than current (numeric dot-separated segments). */
     fun isNewer(candidateRaw: String?, currentRaw: String?): Boolean {
-        val candidate = normalizeVersion(candidateRaw)?.split('.')?.mapNotNull { it.toIntOrNull() } ?: return false
-        val current = normalizeVersion(currentRaw)?.split('.')?.mapNotNull { it.toIntOrNull() } ?: return false
+        val candidate = normalizeVersion(candidateRaw)?.split('.')?.map { it.toIntOrNull() ?: return false } ?: return false
+        val current = normalizeVersion(currentRaw)?.split('.')?.map { it.toIntOrNull() ?: return false } ?: return false
         val maxLen = maxOf(candidate.size, current.size)
         for (i in 0 until maxLen) {
             val a = candidate.getOrElse(i) { 0 }
@@ -280,15 +280,29 @@ object UpdateChecker {
             var apkSha256: String? = null
             val assets = json.optJSONArray("assets")
             if (assets != null) {
+                val expectedName = "karachan-feed-$latest.apk"
+                var fallbackUrl: String? = null
+                var fallbackSha: String? = null
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name", "")
                     val downloadUrl = asset.optString("browser_download_url", "")
                     if (name.endsWith(".apk", ignoreCase = true) && isAllowedApkUrl(downloadUrl)) {
-                        apkUrl = downloadUrl
-                        apkSha256 = parseSha256Digest(asset.optString("digest", ""))
-                        break
+                        val sha = parseSha256Digest(asset.optString("digest", ""))
+                        if (name.equals(expectedName, ignoreCase = true)) {
+                            apkUrl = downloadUrl
+                            apkSha256 = sha
+                            break
+                        }
+                        if (fallbackUrl == null) {
+                            fallbackUrl = downloadUrl
+                            fallbackSha = sha
+                        }
                     }
+                }
+                if (apkUrl == null) {
+                    apkUrl = fallbackUrl
+                    apkSha256 = fallbackSha
                 }
             }
             UpdateCheckResult.Available(

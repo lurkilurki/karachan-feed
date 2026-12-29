@@ -440,7 +440,7 @@
     .media.many { overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; }
     .slide { position: relative; flex: 0 0 100%; width: 100%; height: 100%; scroll-snap-align: start; overflow: hidden; }
     .slide > img, .slide > video { position: relative; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; background: center / contain no-repeat; }
-    .problem { position: absolute; top: 40%; right: 24px; left: 24px; text-align: center; background: var(--solid); padding: 12px; border-radius: 12px; }
+    .problem { position: absolute; top: 40%; right: 24px; left: 24px; z-index: 3; text-align: center; background: var(--solid); padding: 12px; border-radius: 12px; }
     .info { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding: 64px 86px 18px 16px; pointer-events: none;
             background: linear-gradient(to top, rgba(var(--fade), 0.92), rgba(var(--fade), var(--fade-mid)) 55%, transparent); text-shadow: var(--fade-shadow); }
     .info > * { pointer-events: auto; }
@@ -632,7 +632,7 @@
                   padding: 10px 16px; text-align: left; font-size: 15px; font-weight: 500; color: var(--fg); }
     .action-row .chev { color: var(--dim); font-size: 20px; line-height: 1; }
     :host(.blur-media) .slide:not(.unblur) > img, :host(.blur-media) .slide:not(.unblur) > video { filter: blur(28px) brightness(0.6); transform: scale(1.08); }
-    :host(.blur-media) .slide:not(.unblur)::after { content: 'Ukryte media — dotknij, aby pokazać'; position: absolute; left: 50%; top: 50%;
+    :host(.blur-media) .slide:not(.unblur)::after { content: 'Ukryte media — dotknij, aby pokazać'; position: absolute; left: 50%; top: 50%; z-index: 2;
             transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 999px; background: var(--chip); color: var(--fg);
             font: 600 13px sans-serif; pointer-events: none; text-align: center; max-width: 82%; }
     :host(.blur-media) .thumb:not(.unblur) > img { filter: blur(18px) brightness(0.6); transform: scale(1.12); }
@@ -720,17 +720,17 @@
   const isPulse = node => node?.nodeName === 'STYLE' && /@keyframes\s+pulse/.test(node.textContent);
 
   // http:// and www. addresses of the site lead to the same threads as its own links.
-  const siteUrl = href => {
-    const u = safeUrl(href, location.href);
+  const siteUrl = (href, base = location.href) => {
+    const u = safeUrl(href, base);
     return isHttpUrl(u) && /^(www\.)?karachan\.org$/i.test(u.hostname) ? safeUrl(u.pathname + u.search + u.hash, location.origin) : u;
   };
-  const threadOf = href => {
-    const u = siteUrl(href);
+  const threadOf = (href, base = location.href) => {
+    const u = siteUrl(href, base);
     return u && isSameOrigin(u) && u.pathname.includes('/res/') ? u.href.split('#')[0] : '';
   };
 
   // threadUrl: where the link around a >>quote leads, which may be another thread.
-  function copyFormatted(from, to, onRef, threadUrl = '') {
+  function copyFormatted(from, to, onRef, threadUrl = '', base = location.href) {
     for (const node of from.childNodes) {
       if (node.nodeType === Node.TEXT_NODE) {
         for (const part of node.data.split(/(>>\d+)/)) {
@@ -740,17 +740,17 @@
         to.append(make('br'));
       } else if (node.nodeName === 'A') {
         const rawHref = (node.getAttribute('href') || '').trim();
-        const u = siteUrl(rawHref);
+        const u = siteUrl(rawHref, base);
         if (isHttpUrl(u) && !isSameOrigin(u)) {
           // MainActivity opens other sites in the browser, so the feed stays where it is.
           to.append(button(node.textContent, () => { location.href = u.href; }, 'ref'));
         } else {
-          const thread = threadOf(rawHref);
+          const thread = threadOf(rawHref, base);
           const id = u && (u.hash.match(/^#[pq]?(\d+)$/) || u.pathname.match(/\/res\/(\d+)/))?.[1];
           // A pasted address of a thread; >>quotes are turned into buttons by their own text.
           if (thread && id && node.textContent.trim() && !/>>\d+/.test(node.textContent)) {
             to.append(button(node.textContent, () => onRef(id, thread), 'ref'));
-          } else copyFormatted(node, to, onRef, thread);
+          } else copyFormatted(node, to, onRef, thread, base);
         }
       } else if (node.nodeType === Node.ELEMENT_NODE && !DROP_TAGS.test(node.nodeName)) {
         let target = to;
@@ -772,14 +772,14 @@
           }
           to.append(target);
         }
-        copyFormatted(node, target, onRef, threadUrl);
+        copyFormatted(node, target, onRef, threadUrl, base);
       }
     }
   }
 
   function postText(post, onRef) {
     const out = make('div', { className: 'text' });
-    copyFormatted(domParser.parseFromString(post.html, 'text/html').body, out, onRef);
+    copyFormatted(domParser.parseFromString(post.html, 'text/html').body, out, onRef, '', post.thread || location.href);
     return out;
   }
 
@@ -915,7 +915,9 @@
       return true;
     } catch {
       stop.abort(); // the rest of the file is not needed
-      if (id >= 0) _saver.finish(SAVE_TOKEN, id, false);
+      if (id >= 0) {
+        try { _saver.finish(SAVE_TOKEN, id, false); } catch { /* bridge gone */ }
+      }
       label('warn', 'Nie zapisano');
       return false;
     } finally {
@@ -935,12 +937,15 @@
     if (el.disabled) return;
     el.disabled = true;
     let failed = 0;
-    for (const url of urls) if (!await saveOnce(url, el)) failed++;
-    if (failed && urls.length > 1) replace(el, svgIcon('warn', 22), `Błędy: ${failed}`);
-    setTimeout(() => {
-      el.disabled = false;
-      replace(el, svgIcon(iconName, 22), name);
-    }, 2500);
+    try {
+      for (const url of urls) if (!await saveOnce(url, el)) failed++;
+      if (failed && urls.length > 1) replace(el, svgIcon('warn', 22), `Błędy: ${failed}`);
+    } finally {
+      setTimeout(() => {
+        el.disabled = false;
+        replace(el, svgIcon(iconName, 22), name);
+      }, 2500);
+    }
   }
 
   function buzz() {
@@ -959,7 +964,16 @@
     box.append(el);
     if (isVideo) {
       if ('disablePictureInPicture' in el) el.disablePictureInPicture = true;
-      el.onclick = () => {
+      let tapTimer = 0;
+      el._cancelTap = () => { clearTimeout(tapTimer); tapTimer = 0; };
+      const togglePlay = () => {
+        tapTimer = 0;
+        if (!el.isConnected) return;
+        el.dataset.held = el.paused ? '' : '1'; // paused by hand: playVisible leaves it alone until it is swiped away
+        if (el.paused) el.play().catch(() => {});
+        else el.pause();
+      };
+      el.onclick = event => {
         if (blurMedia && !box.classList.contains('unblur')) {
           box.classList.add('unblur');
           el.dataset.held = '';
@@ -967,9 +981,10 @@
           el.play().catch(() => {});
           return;
         }
-        el.dataset.held = el.paused ? '' : '1'; // paused by hand: playVisible leaves it alone until it is swiped away
-        if (el.paused) el.play().catch(() => {});
-        else el.pause();
+        clearTimeout(tapTimer);
+        tapTimer = 0;
+        if (event.isTrusted) tapTimer = setTimeout(togglePlay, 260);
+        else togglePlay();
       };
     } else {
       el.onclick = event => {
@@ -994,10 +1009,15 @@
         el.defaultPlaybackRate = el.playbackRate = next; // unloading a film far from the screen resets it to the default
         speed.textContent = String(next).replace('.', ',') + '×';
       };
-      range.addEventListener('pointerdown', () => { range.dataset.drag = '1'; });
       const releaseScrub = () => { delete range.dataset.drag; };
+      range.addEventListener('pointerdown', () => {
+        range.dataset.drag = '1';
+        window.addEventListener('pointerup', releaseScrub, { once: true });
+      });
       range.addEventListener('pointerup', releaseScrub);
       range.addEventListener('pointercancel', releaseScrub);
+      range.addEventListener('lostpointercapture', releaseScrub);
+      range.addEventListener('change', releaseScrub);
       range.addEventListener('input', () => {
         if (Number.isFinite(el.duration) && el.duration > 0) {
           const to = el.duration * Number(range.value) / 1000;
@@ -1084,7 +1104,19 @@
     } catch { return []; }
   }
   function storeBooks(list) {
-    try { localStorage.setItem('karaBookmarks', JSON.stringify(list.slice(0, 100))); } catch { /* storage off */ }
+    const raw = JSON.stringify(list.slice(0, 100));
+    try {
+      localStorage.setItem('karaBookmarks', raw);
+      return true;
+    } catch {
+      try {
+        localStorage.removeItem('karaFeedCache');
+        localStorage.setItem('karaBookmarks', raw);
+        return true;
+      } catch {
+        return false;
+      }
+    }
   }
 
   function card(post, zoomResets) {
@@ -1149,6 +1181,7 @@
         setTimeout(() => { glow.remove(); burst.remove(); }, added ? 680 : 560);
       };
       const toggleFavorite = (x, y) => {
+        el.querySelectorAll('video').forEach(v => v._cancelTap?.());
         const exists = marked();
         let books = loadBooks().filter(b => !(b.thread === threadKey && b.id === post.id));
         if (!exists) {
@@ -1156,7 +1189,10 @@
           books.unshift({ thread: threadKey, id: post.id, board: post.board, title: snippet, nsfw: Boolean(post.nsfw), spoiler: Boolean(post.spoiler) });
         }
         const dropped = books.length > 100;
-        storeBooks(books);
+        if (!storeBooks(books)) {
+          showNotice('Brak miejsca w pamięci — nie zapisano ulubionych');
+          return;
+        }
         if (exists) delete el.dataset.fav;
         else el.dataset.fav = '1';
         buzz();
@@ -1244,6 +1280,7 @@
         if (lastTap && now - lastTap.time < 320 && Math.hypot(t.clientX - lastTap.x, t.clientY - lastTap.y) < 48) {
           lastTap = null;
           lastTouchToggle = Date.now();
+          swallowClick = true;
           toggleFavorite(t.clientX, t.clientY);
         } else {
           lastTap = { time: now, x: t.clientX, y: t.clientY };
@@ -1326,7 +1363,8 @@
     el.addEventListener('touchstart', event => {
       if (event.target.closest?.('.scrub')) return;
       if (event.touches.length > 1) { // a second finger zooms, so the feed goes straight to a post
-        if (swipe?.own) {
+        if (swipe?.own || glideFrame) {
+          stopGlide();
           el.scrollTop = Math.round(el.scrollTop / cardHeight()) * cardHeight();
           el.style.scrollSnapType = '';
         }
@@ -1510,6 +1548,7 @@
       backing = false;
       const layers = root.querySelectorAll('.layer');
       const top = layers[layers.length - 1];
+      const skipSave = Boolean(top?.skipSave?.());
       if (top) {
         top.abort?.abort();
         top.cleanup?.();
@@ -1521,7 +1560,7 @@
       const next = pendingAfterPop;
       pendingAfterPop = null;
       if (next) next();
-      else current?.save();
+      else if (!skipSave) current?.save();
       pauseAll();
       playVisible();
     }, 300);
@@ -1554,11 +1593,23 @@
       list.scrollTop = 0;
     }
     render();
+    let nsfwChanged = false;
+    let flushed = false;
+    const flush = () => {
+      if (flushed || !nsfwChanged) return;
+      flushed = true;
+      if (!root.querySelector('.layer') && current) showBoard(isBlockedBoard(current.board) ? RANDOM : current.board);
+    };
     const layer = make('div', { className: 'layer shade' },
-      make('section', { className: 'sheet' }, make('header', {}, title, sort, closeBtn(() => goBack())), list));
-    layer.onclick = event => { if (event.target === layer) goBack(); };
+      make('section', { className: 'sheet' }, make('header', {}, title, sort, closeBtn(() => goBack(flush))), list));
+    layer.onclick = event => { if (event.target === layer) goBack(flush); };
     layer.abort = new _AbortController();
     layer.thread = { thread: targetUrl.href, id: quotedId || '' };
+    layer.skipSave = () => nsfwChanged;
+    layer.cleanup = () => {
+      if (flushed || !nsfwChanged) return;
+      setTimeout(flush, 0);
+    };
     openLayer(layer);
     const disableNsfwAndLoad = () => {
       if (threadBoard === 'g') {
@@ -1566,7 +1617,12 @@
         try { localStorage.karaGayBar = '1'; } catch { /* storage off */ }
       }
       nsfwMode = 'show';
-      try { localStorage.karaNsfw = 'show'; } catch { /* storage off */ }
+      nsfwAsked = true;
+      try {
+        localStorage.karaNsfw = 'show';
+        localStorage.karaNsfwAsked = '1';
+      } catch { /* storage off */ }
+      nsfwChanged = true;
       sort.hidden = false;
       load();
     };
@@ -1791,14 +1847,30 @@
     }
     return out.reverse();
   };
+  let seenRawCache = null;
+  let seenListCache = null;
   function loadSeen() {
     try {
-      const list = JSON.parse(localStorage.getItem(SEEN_KEY));
-      return Array.isArray(list) ? dedupeTail(list.map(normalizeSeenEntry), SEEN_LIMIT) : [];
-    } catch { return []; }
+      const raw = localStorage.getItem(SEEN_KEY);
+      if (seenListCache && raw === seenRawCache) return seenListCache.slice();
+      const list = JSON.parse(raw);
+      seenListCache = Array.isArray(list) ? dedupeTail(list.map(normalizeSeenEntry), SEEN_LIMIT) : [];
+      seenRawCache = raw;
+      return seenListCache.slice();
+    } catch {
+      seenRawCache = null;
+      seenListCache = null;
+      return [];
+    }
   }
   function storeSeen(list) {
-    try { localStorage.setItem(SEEN_KEY, JSON.stringify(dedupeTail(list, SEEN_LIMIT))); } catch { /* storage off */ }
+    const deduped = dedupeTail(list, SEEN_LIMIT);
+    const raw = JSON.stringify(deduped);
+    try {
+      localStorage.setItem(SEEN_KEY, raw);
+      seenRawCache = raw;
+      seenListCache = deduped;
+    } catch { /* storage off */ }
   }
   const mediaKey = url => {
     const u = safeUrl(url);
@@ -1817,6 +1889,8 @@
     try { localStorage.removeItem(RECENT_SEEN_KEY); } catch { /* storage off */ }
   }
   function clearAllSeen() {
+    seenRawCache = null;
+    seenListCache = null;
     try { localStorage.removeItem(SEEN_KEY); } catch { /* storage off */ }
     clearRecentSeen();
   }
@@ -2421,7 +2495,10 @@
               className: 'fav-del',
               onclick: () => {
                 const updated = loadBooks().filter(b => !(b.thread === item.thread && b.id === item.id));
-                storeBooks(updated);
+                if (!storeBooks(updated)) {
+                  showNotice('Brak miejsca w pamięci — nie usunięto wpisu');
+                  return;
+                }
                 const key = `${item.thread}|${item.id}`;
                 root.querySelectorAll('.card').forEach(c => { if (c.dataset.favKey === key) delete c.dataset.fav; });
                 showNotice('Usunięto z ulubionych');
@@ -2520,6 +2597,7 @@
     let seenCleared = false;
     let hiddenBySeen = 0;
     const state = current = {
+      board,
       page: saved ? saved.page : startPage - 1,
       save,
       destroy: feed.destroy,
@@ -2816,14 +2894,17 @@
           ? 'Dział /g/ (Gay Bar) jest obecnie ukryty.'
           : `Dział /${board}/ jest ukryty, bo tryb bez NSFW${extra} jest włączony.`,
         button('Przejdź do Losowe', () => showBoard(RANDOM), 'primary'),
-        button(onlyGayHidden ? 'Pokaż dział /g/' : 'Wyłącz tryb bez NSFW', () => {
-          if (onlyGayHidden) {
+        button(onlyGayHidden ? 'Pokaż dział /g/' : board === 'g' && gayBarChoice !== '1' ? 'Wyłącz tryb bez NSFW i pokaż dział /g/' : 'Wyłącz tryb bez NSFW', () => {
+          if (board === 'g') {
             gayBarChoice = '1';
             try { localStorage.karaGayBar = '1'; } catch { /* storage off */ }
-          } else {
-            nsfwMode = 'show';
-            try { localStorage.karaNsfw = 'show'; } catch { /* storage off */ }
           }
+          nsfwMode = 'show';
+          nsfwAsked = true;
+          try {
+            localStorage.karaNsfw = 'show';
+            localStorage.karaNsfwAsked = '1';
+          } catch { /* storage off */ }
           showBoard(board);
         })));
       return;
