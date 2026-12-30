@@ -1461,9 +1461,29 @@
     document.addEventListener('visibilitychange', onVisReset);
 
     // Files load only near the screen and unload again, so long sessions stay light.
+    // Carousels only load the active slide and its immediate neighbors.
+    const syncCarousel = cardEl => {
+      const strip = cardEl.querySelector('.media');
+      if (!strip) return;
+      const slides = strip.querySelectorAll('.slide > img, .slide > video');
+      if (cardEl.dataset.near !== '1') {
+        slides.forEach(unloadMedia);
+        return;
+      }
+      if (slides.length <= 1) {
+        slides.forEach(loadMedia);
+        return;
+      }
+      const at = strip.clientWidth ? Math.round(strip.scrollLeft / strip.clientWidth) : 0;
+      slides.forEach((m, i) => {
+        if (Math.abs(i - at) <= 1) loadMedia(m);
+        else unloadMedia(m);
+      });
+    };
     const near = new IntersectionObserver(entries => entries.forEach(({ target, isIntersecting }) => {
-      if (isIntersecting) loadMedia(target);
-      else unloadMedia(target);
+      if (isIntersecting) target.dataset.near = '1';
+      else delete target.dataset.near;
+      syncCarousel(target);
     }), { root: el, rootMargin: '100% 0px' });
     const visible = new IntersectionObserver(entries => entries.forEach(({ target, intersectionRatio }) => {
       target.dataset.visible = intersectionRatio >= 0.6 ? '1' : '';
@@ -1479,10 +1499,9 @@
       if (!slot || !slot.hydrated) return;
       slot.zoomReset?.();
       slot.zoomReset = null;
-      slot.el.querySelectorAll('.slide > img, .slide > video').forEach(m => {
-        near.unobserve(m);
-        unloadMedia(m);
-      });
+      near.unobserve(slot.el);
+      delete slot.el.dataset.near;
+      slot.el.querySelectorAll('.slide > img, .slide > video').forEach(unloadMedia);
       slot.el.querySelectorAll('.slide > video').forEach(v => {
         visible.unobserve(v);
         v.pause();
@@ -1505,7 +1524,9 @@
       slot.hydrated = true;
       slot.zoomReset = resets[0] || null;
       hydrated.add(i);
-      item.querySelectorAll('.slide > img, .slide > video').forEach(m => near.observe(m));
+      near.observe(item);
+      const strip = item.querySelector('.media.many');
+      if (strip) strip.addEventListener('scroll', () => syncCarousel(item), { passive: true });
       item.querySelectorAll('.slide > video').forEach(v => visible.observe(v));
       return item;
     };
