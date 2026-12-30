@@ -2738,32 +2738,57 @@
       const index = currentIndex();
       // Record actually viewed cards outside write(), so a quota error on SAVED never drops history.
       rememberShown(index);
-      // Everything below is kept: feeds continue from the next page, so a dropped post would never be shown again.
-      const write = before => {
+      // Cap both post count and serialized size, stepping down on quota errors instead of deleting SAVED.
+      const SAVED_MAX_CHARS = 512 * 1024;
+      const SAVED_LADDER = [
+        [50, 80, 0],
+        [10, 40, 0],
+        [0, 10, 0],
+        [0, 0, 0],
+        [0, 0, 4000],
+      ];
+      const thread = [...root.querySelectorAll('.layer')].reverse().find(layer => layer.thread)?.thread;
+      let cacheCleared = false;
+      let wrote = '';
+      let bestPlace = '';
+      for (let step = 0; step < SAVED_LADDER.length; step++) {
+        const [before, after, maxHtml] = SAVED_LADDER[step];
         const from = Math.max(0, index - before);
-        const posts = shown.slice(from).map(p => ({ ...p, files: [...p.files] }));
-        const thread = [...root.querySelectorAll('.layer')].reverse().find(layer => layer.thread)?.thread;
+        const to = Math.min(shown.length, index + 1 + after);
+        const posts = shown.slice(from, to).map(p => ({
+          ...p,
+          html: maxHtml && p.html.length > maxHtml ? p.html.slice(0, maxHtml) : p.html,
+          files: [...p.files],
+        }));
         const place = JSON.stringify({ at: Date.now(), board, page: state.page, pages: [...pages], posts, index: index - from, thread });
-        try { history.replaceState({ ...history.state, place }, ''); } catch { /* too large or too often */ }
+        if (place.length > SAVED_MAX_CHARS && step < SAVED_LADDER.length - 1) continue;
+        if (!bestPlace) bestPlace = place;
         try {
           localStorage.setItem(SAVED, place);
+          wrote = place;
+          break;
         } catch {
-          // Give SAVED priority over the offline cache before shrinking the history window.
-          try { localStorage.removeItem('karaFeedCache'); } catch { /* storage off */ }
-          localStorage.setItem(SAVED, place);
+          if (!cacheCleared) {
+            cacheCleared = true;
+            // Give SAVED priority over the offline cache before shrinking the saved window.
+            try { localStorage.removeItem('karaFeedCache'); } catch { /* storage off */ }
+            try {
+              localStorage.setItem(SAVED, place);
+              wrote = place;
+              break;
+            } catch { /* fall through to smaller window */ }
+          }
         }
+      }
+      if (wrote || bestPlace) {
+        try { history.replaceState({ ...history.state, place: wrote || bestPlace }, ''); } catch { /* too large or too often */ }
+      }
+      if (!wrote) return false;
+      if (!cacheCleared) {
         try {
           const cachePosts = shown.slice(index, index + 20).map(p => ({ ...p, files: [...p.files] }));
           localStorage.setItem('karaFeedCache', JSON.stringify({ at: Date.now(), board, posts: cachePosts }));
         } catch { /* storage off */ }
-      };
-      try {
-        write(50);
-      } catch {
-        try { write(0); } catch {
-          try { localStorage.removeItem(SAVED); } catch {}
-          return false;
-        }
       }
       return true;
     }
