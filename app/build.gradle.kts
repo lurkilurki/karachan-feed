@@ -66,6 +66,10 @@ tasks.matching { it.name in releasePackagingTasks }.configureEach {
             )
         }
     }
+    // Lint baseline: existing warnings are recorded in app/lint-baseline.xml so only new issues are reported.
+    lint {
+        baseline = file("lint-baseline.xml")
+    }
 }
 
 dependencies {
