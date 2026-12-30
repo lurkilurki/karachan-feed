@@ -3,7 +3,39 @@ package org.karafeed
 import java.net.URI
 import java.util.Locale
 
+internal data class CrashThrottleResult(
+    val updatedTimestamps: String,
+    val shouldThrottle: Boolean,
+    val bootChanged: Boolean,
+)
+
 internal object WebViewHelpers {
+    fun evaluateCrashThrottle(
+        savedTimestamps: String?,
+        savedBootCount: Int,
+        currentBootCount: Int,
+        nowElapsedMs: Long,
+        windowMs: Long,
+        maxRecreates: Int,
+    ): CrashThrottleResult {
+        val bootChanged = currentBootCount >= 0 && savedBootCount != currentBootCount
+        val previous = if (bootChanged) {
+            emptyList()
+        } else {
+            savedTimestamps
+                .orEmpty()
+                .split(',')
+                .mapNotNull { it.toLongOrNull() }
+                .filter { nowElapsedMs - it in 0..windowMs }
+        }
+        val recent = previous + nowElapsedMs
+        return CrashThrottleResult(
+            updatedTimestamps = recent.takeLast(maxRecreates + 1).joinToString(","),
+            shouldThrottle = recent.size > maxRecreates,
+            bootChanged = bootChanged,
+        )
+    }
+
     fun isExternalHttpUrl(url: String?): Boolean {
         val trimmed = url?.trim()
         if (trimmed.isNullOrEmpty()) return false

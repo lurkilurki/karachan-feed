@@ -55,4 +55,39 @@ class WebViewHelpersTest {
         assertEquals("a\nb\nc", WebViewHelpers.sanitizeDialogMessage("  a\r\nb\rc  "))
         assertEquals("abcde…", WebViewHelpers.sanitizeDialogMessage("abcdefgh", maxLength = 5))
     }
+
+    @Test
+    fun crashThrottleCountsWithinWindowInSameBoot() {
+        val r1 = WebViewHelpers.evaluateCrashThrottle("", 5, 5, 10_000L, 60_000L, 3)
+        assertFalse(r1.shouldThrottle)
+        assertFalse(r1.bootChanged)
+        assertEquals("10000", r1.updatedTimestamps)
+
+        val r2 = WebViewHelpers.evaluateCrashThrottle("10000,20000,30000", 5, 5, 40_000L, 60_000L, 3)
+        assertTrue(r2.shouldThrottle)
+        assertEquals("10000,20000,30000,40000", r2.updatedTimestamps)
+    }
+
+    @Test
+    fun crashThrottleDiscardsOldBootEntriesAfterReboot() {
+        // Before reboot: 3 crashes around 50s uptime. After reboot: 1 crash at 55s uptime.
+        val r = WebViewHelpers.evaluateCrashThrottle("45000,48000,50000", 5, 6, 55_000L, 60_000L, 3)
+        assertFalse(r.shouldThrottle)
+        assertTrue(r.bootChanged)
+        assertEquals("55000", r.updatedTimestamps)
+    }
+
+    @Test
+    fun crashThrottleExpiresEntriesOutsideWindowAndIgnoresGarbage() {
+        val r = WebViewHelpers.evaluateCrashThrottle("1000,bad,90000,100000", 5, 5, 110_000L, 60_000L, 3)
+        assertFalse(r.shouldThrottle)
+        assertEquals("90000,100000,110000", r.updatedTimestamps)
+    }
+
+    @Test
+    fun crashThrottleHandlesUnavailableBootCount() {
+        val r = WebViewHelpers.evaluateCrashThrottle("10000,20000,30000", -1, -1, 40_000L, 60_000L, 3)
+        assertTrue(r.shouldThrottle)
+        assertFalse(r.bootChanged)
+    }
 }

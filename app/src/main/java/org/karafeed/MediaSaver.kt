@@ -146,8 +146,8 @@ class MediaSaver(context: Context, initialToken: String) {
 
     /** Whether this app's album still holds the file; deleted and binned files do not count. */
     @JavascriptInterface
-    fun exists(token: String, name: String): Boolean {
-        if (!validToken(token)) return false
+    fun exists(token: String?, name: String?): Boolean {
+        if (!validToken(token) || name == null) return false
         val (safeName, ext) = sanitizeFileName(name) ?: return false
         val (collection, folder) = if (MIME_ALLOWLIST.getValue(ext).startsWith("image/")) {
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI to IMAGE_FOLDER
@@ -168,8 +168,8 @@ class MediaSaver(context: Context, initialToken: String) {
     }
 
     @JavascriptInterface
-    fun begin(token: String, name: String): Int {
-        if (!validToken(token)) return -1
+    fun begin(token: String?, name: String?): Int {
+        if (!validToken(token) || name == null) return -1
         val (safeName, ext) = sanitizeFileName(name) ?: return -1
         val type = MIME_ALLOWLIST[ext] ?: return -1
         val now = SystemClock.elapsedRealtime()
@@ -240,8 +240,8 @@ class MediaSaver(context: Context, initialToken: String) {
     }
 
     @JavascriptInterface
-    fun append(token: String, id: Int, base64: String): Boolean {
-        if (!validToken(token)) return false
+    fun append(token: String?, id: Int, base64: String?): Boolean {
+        if (!validToken(token) || base64 == null) return false
         val item = synchronized(lock) { items[id] } ?: return false
         if (base64.length > MAX_BASE64_CHUNK_LEN) return rejectAndCleanup(id, item)
         val bytes = try {
@@ -283,7 +283,7 @@ class MediaSaver(context: Context, initialToken: String) {
     }
 
     @JavascriptInterface
-    fun finish(token: String, id: Int, complete: Boolean): Boolean {
+    fun finish(token: String?, id: Int, complete: Boolean): Boolean {
         if (!validToken(token)) return false
         val item = synchronized(lock) { items.remove(id) } ?: return false
         return finishItem(item, complete)

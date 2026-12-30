@@ -749,13 +749,23 @@ class MainActivity : Activity() {
     private fun shouldThrottleRendererRecreate(didCrash: Boolean): Boolean {
         val now = SystemClock.elapsedRealtime()
         val key = if (didCrash) "renderer_crashes" else "renderer_kills"
-        val recent = prefs.getString(key, "")
-            .orEmpty()
-            .split(',')
-            .mapNotNull { it.toLongOrNull() }
-            .filter { now - it in 0..CRASH_WINDOW_MS } + now
-        prefs.edit().putString(key, recent.takeLast(MAX_CRASH_RECREATES + 1).joinToString(",")).apply()
-        return recent.size > MAX_CRASH_RECREATES // recent includes this one
+        val otherKey = if (didCrash) "renderer_kills" else "renderer_crashes"
+        val currentBoot = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
+        val savedBoot = prefs.getInt("renderer_boot_count", -1)
+        val result = WebViewHelpers.evaluateCrashThrottle(
+            savedTimestamps = prefs.getString(key, ""),
+            savedBootCount = savedBoot,
+            currentBootCount = currentBoot,
+            nowElapsedMs = now,
+            windowMs = CRASH_WINDOW_MS,
+            maxRecreates = MAX_CRASH_RECREATES,
+        )
+        val editor = prefs.edit().putString(key, result.updatedTimestamps)
+        if (result.bootChanged) {
+            editor.remove(otherKey).putInt("renderer_boot_count", currentBoot)
+        }
+        editor.apply()
+        return result.shouldThrottle
     }
 
     private fun handleWebViewUnavailable() {
@@ -914,7 +924,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun haptic(token: String) {
+        fun haptic(token: String?) {
             if (!valid(token) || !allowRate(lastHaptic, 50L)) return
             runOnUiThread {
                 if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
@@ -923,8 +933,8 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun toast(token: String, message: String) {
-            if (!valid(token)) return
+        fun toast(token: String?, message: String?) {
+            if (!valid(token) || message == null) return
             val clean = message.replace(WHITESPACE, " ").trim().take(80)
             if (clean.isEmpty() || !allowRate(lastToast, 400L)) return
             runOnUiThread {
@@ -935,7 +945,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun setTheme(token: String, name: String) {
+        fun setTheme(token: String?, name: String?) {
             if (!valid(token) || !allowRate(lastSetTheme, 200L)) return
             val clean = when (name) {
                 "auto", "roach", "roach-dark", "stars" -> name
@@ -951,10 +961,10 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun isSystemDark(token: String): Boolean = valid(token) && this@MainActivity.isSystemDark()
+        fun isSystemDark(token: String?): Boolean = valid(token) && this@MainActivity.isSystemDark()
 
         @JavascriptInterface
-        fun checkUpdates(token: String) {
+        fun checkUpdates(token: String?) {
             if (!valid(token) || !allowRate(lastCheckUpdates, 1000L)) return
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) checkForUpdates(manual = true)
@@ -963,7 +973,7 @@ class MainActivity : Activity() {
 
         /** Android 12+ sends site links to the browser until the user allows them here; only the site's owner could verify them. */
         @JavascriptInterface
-        fun openLinkSettings(token: String) {
+        fun openLinkSettings(token: String?) {
             if (!valid(token) || !allowRate(lastOpenLinkSettings, 1000L)) return
             val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
