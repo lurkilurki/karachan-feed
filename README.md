@@ -64,7 +64,11 @@ Aby zbudować podpisane wydanie release, ustaw właściwości Gradle lub zmienne
 - `RELEASE_KEY_ALIAS`
 - `RELEASE_KEY_PASSWORD`
 
-Bez nich build release jest podpisywany lokalnym kluczem debug, co wystarcza do instalacji na własnym telefonie, ale nie do publicznej dystrybucji.
+Build release wymaga klucza release: bez `RELEASE_STORE_FILE` kończy się błędem i nie jest podpisywany kluczem debug. Do lokalnej weryfikacji builda release bez klucza można jawnie włączyć podpis kluczem debug flagą `-PallowDebugSignedRelease=true`; taki APK nie nadaje się do publicznej dystrybucji.
+
+```sh
+./gradlew --no-daemon assembleRelease -PallowDebugSignedRelease=true
+```
 
 ## Testy regresyjne
 
@@ -84,7 +88,40 @@ CHROME=/path/to/chrome node test/feed.test.mjs
 
 Testy nie mają żadnych zależności npm — korzystają z wbudowanych modułów Node i protokołu Chrome DevTools.
 
-GitHub Actions uruchamia testy przeglądarkowe, testy jednostkowe Kotlin (`testDebugUnitTest`) oraz buduje pliki APK debug i release przy każdym pushu i pull requeście. Zadanie przeglądarkowe testuje feed w JavaScript, testy jednostkowe sprawdzają logikę `UpdateChecker` i helpery `MediaSaver`, a zadanie Android kompiluje aplikację natywną. Natywne działanie MediaStore wymaga weryfikacji na urządzeniu.
+Testy jednostkowe Kotlin i lint można uruchomić lokalnie:
+
+```sh
+./gradlew --no-daemon testDebugUnitTest lintDebug
+```
+
+Raporty trafiają do `app/build/reports/tests/testDebugUnitTest/` oraz `app/build/reports/lint-results-debug.html`. Lint korzysta z baseline `app/lint-baseline.xml`: istniejące ostrzeżenia są odfiltrowane, a nowe problemy są zgłaszane. Po świadomym zaakceptowaniu nowych ostrzeżeń baseline można odświeżyć poleceniem `./gradlew --no-daemon updateLintBaseline`.
+
+GitHub Actions uruchamia testy przeglądarkowe, testy jednostkowe Kotlin (`testDebugUnitTest`), lint (`lintDebug`) oraz buduje debug APK (`assembleDebug`) przy każdym pushu na gałąź i pull requeście (push tagów nie uruchamia osobnego przebiegu). CI sprawdza też build release w osobnym kroku `assembleRelease -PallowDebugSignedRelease=true`, bo klucz release nie jest dostępny w CI; bez tej flagi `assembleRelease` celowo kończy się błędem. Zadanie przeglądarkowe testuje feed w JavaScript, testy jednostkowe sprawdzają logikę `UpdateChecker` i helpery `MediaSaver`, a zadanie Android kompiluje aplikację natywną i uruchamia lint. CI zapisuje jako artefakty wyłącznie raporty (wyniki JUnit, raporty lintu i log testu feedu), bez plików APK. Natywne działanie MediaStore wymaga weryfikacji na urządzeniu.
+
+## Proces wydania
+
+1. Upewnij się, że `versionCode` i `versionName` w `app/build.gradle.kts` odpowiadają planowanemu wydaniu, a CI dla danego commita jest zielone.
+2. Zbuduj release z kluczem release (właściwości lub zmienne `RELEASE_STORE_FILE`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`):
+
+   ```sh
+   ./gradlew --no-daemon clean testDebugUnitTest lintDebug assembleRelease
+   ```
+
+   Plik trafia do `app/build/outputs/apk/release/`.
+3. Zweryfikuj APK skryptem, podając tag wydania:
+
+   ```sh
+   scripts/verify-release.sh app/build/outputs/apk/release/app-release.apk vX.Y
+   ```
+
+   Skrypt sprawdza podpis (`apksigner verify`), porównuje SHA-256 certyfikatu z oficjalnym `d820955a1844683932131207f7dc13e6d1fd2764a9dfe55bee9d81d42546b676` i sprawdza, czy `versionName` (odczytany przez `aapt2`) zgadza się z tagiem. Każda niezgodność kończy się kodem wyjścia różnym od zera.
+4. Checklista przed publikacją:
+   - [ ] `scripts/verify-release.sh` kończy się `PASS` dla tagu wydania,
+   - [ ] `versionName` i `versionCode` są zgodne z wydaniem,
+   - [ ] policzono SHA-256 pliku APK (`sha256sum`) do opisu wydania,
+   - [ ] APK zainstalowano i sprawdzono na urządzeniu (w tym aktualizację z poprzedniego oficjalnego wydania).
+5. Utwórz tag `vX.Y` na zweryfikowanym commicie i opublikuj GitHub Release z plikiem APK oraz jego SHA-256.
+6. Po publikacji pobierz APK z GitHub Releases i ponownie uruchom `scripts/verify-release.sh` na pobranym pliku.
 
 ## Bezpieczeństwo i prywatność
 
