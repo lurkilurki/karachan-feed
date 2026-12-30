@@ -487,7 +487,7 @@ class MainActivity : Activity() {
                 if (a.isFinishing || a.isDestroyed) return@runOnUiThread
                 when (result) {
                     is UpdateDownloadResult.Ready -> {
-                        a.recreateAfterDownload = false
+                        // Keep recreateAfterDownload until onResume recreates the activity after the installer closes.
                         a.launchPendingApk(currentVersion, update, result.apkFile)
                     }
                     UpdateDownloadResult.Cancelled -> {
@@ -558,7 +558,12 @@ class MainActivity : Activity() {
                 pendingInstallApk = null
                 pendingInstallState = PendingInstallState.NONE
                 Toast.makeText(this, result.reason, Toast.LENGTH_LONG).show()
-                showUpdateDialog(currentVersion, update)
+                if (recreateAfterDownload) {
+                    recreateAfterDownload = false
+                    recreate()
+                } else {
+                    showUpdateDialog(currentVersion, update)
+                }
             }
         }
     }
@@ -582,6 +587,13 @@ class MainActivity : Activity() {
             errorDialog = null
         }
         heldUrl = data.toString() // after a crash the next activity opens it
+        if (webDestroyed && !updateDownloadRunning.get() &&
+            pendingInstallState == PendingInstallState.NONE && errorDialog?.isShowing != true
+        ) {
+            recreateAfterDownload = false
+            recreate()
+            return
+        }
         syncPageWithUpdate()
     }
 
@@ -815,7 +827,6 @@ class MainActivity : Activity() {
         super.onResume()
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         resumed = true
-        syncPageWithUpdate()
         val req = requiredUpdate
         val currentVersion = currentVersionName()
         val installState = pendingInstallState
@@ -833,6 +844,12 @@ class MainActivity : Activity() {
             }
             pendingInstallApk = null
         }
+        if (recreateAfterDownload && !updateDownloadRunning.get()) {
+            recreateAfterDownload = false
+            recreate()
+            return
+        }
+        syncPageWithUpdate()
         if (isOfficialBuild && req != null && !updateDownloadRunning.get() &&
             updateDialog?.isShowing != true && downloadDialog?.isShowing != true && errorDialog?.isShowing != true
         ) {
