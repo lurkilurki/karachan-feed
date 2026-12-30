@@ -828,18 +828,25 @@ try {
   await send('Page.navigate', { url: `${origin}/s/` });
   await until(`!window.oldPage && all('article').length > 0`);
   assert.equal(await js(`root.querySelector('nav [aria-current]').textContent`), 'Losowe');
+  const randomBySlot = new Map();
+  const collectRandom = async () => {
+    const rows = await js(`all('article').map((a, i) => [i, a.querySelector('.text')?.textContent || '']).filter(([, t]) => t)`);
+    for (const [idx, t] of rows) randomBySlot.set(idx, t);
+  };
+  await collectRandom();
   for (let i = 0; i < 4; i++) {
     const count = await js(`all('article').length`);
     await js(`(() => { const f = root.querySelector('.feed'); f.scrollTop = f.scrollHeight; })()`);
     await until(`all('article').length > ${count}`);
     await pause(300);
+    await collectRandom();
   }
-  const random = await js(`all('article .text').map(t => t.textContent)`);
+  const random = [...randomBySlot.values()];
   assert.equal(new Set(random).size, random.length, 'no post twice');
   assert.ok(new Set(random.map(t => t.split(' ')[0])).size >= 6, 'posts come from many boards');
   assert.deepEqual(random.filter(t => t.includes('odpowiedź')), [], 'only posts that start a thread, never replies');
   assert.ok(new Set(random.map(t => t.split(' ')[1])).size >= 3, 'not only from the first page');
-  assert.ok(await js(`all('article').every(a => a.querySelector('.open'))`), 'every post leads to its thread');
+  assert.ok(await js(`all('article:not([data-virtual="1"])').every(a => a.querySelector('.open'))`), 'every hydrated post leads to its thread');
   assert.ok(randomRequests.length < 80, `gentle on the server: ${randomRequests.length} requests`);
   // The same start after Android stopped the app returns to the same random post.
   await pause(600);
@@ -1605,6 +1612,111 @@ try {
   await pause(250);
   assert.equal(await js(`all('.layer').length`), 2, 'relative #p9 anchor jumps inside thread 9 instead of opening location.href thread 1');
   pages['/s/res/9.html'] = origRes9;
+
+  // --- Regression checks for v2.36 stage A ---
+  // A1. Watched history is recorded immediately when opening a layer (even before the 500ms scroll-settle timer).
+  pages['/s/'] = `<div class="thread">${Array.from({ length: 5 }, (_, i) => post(810 - i, 810 - i, text(`a1 post ${810 - i}`))).join('')}</div>`;
+  pages['/s/res/808.html'] = `<div class="thread">${post(808, 808, text('a1 thread 808'))}</div>${terms}`;
+  await js(`(() => { root.querySelector('.feed')?.remove(); localStorage.removeItem('karaSeen'); localStorage.removeItem('karaFeedPlace3'); localStorage.karaNsfw = 'show'; localStorage.karaNsfwAsked = '1'; localStorage.karaGayBar = '1'; sessionStorage.karaBoard = 's'; window.oldPage = true; })()`);
+  await send('Page.navigate', { url: `${origin}/s/` });
+  await until(`!window.oldPage && all('article').length === 5`);
+  await js(`(() => {
+    const feed = root.querySelector('.feed');
+    feed.scrollTop = 2 * feed.clientHeight;
+    all('article')[2].querySelector('.open').click();
+  })()`);
+  await until(`all('.layer').length === 1`);
+  const seenWhileOpen = await js(`JSON.parse(localStorage.karaSeen || '[]')`);
+  assert.ok(seenWhileOpen.includes('s:808'), `expected s:808 in karaSeen while thread layer is open, got: ${seenWhileOpen}`);
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+
+  // A2. Long session virtualizes off-screen cards into placeholders while keeping scrolling back & restore intact.
+  pages['/s/'] = `<div class="thread">${Array.from({ length: 60 }, (_, i) => post(860 - i, 860 - i, text(`post ${860 - i}`))).join('')}</div>`;
+  await js(`click('Odśwież')`);
+  await until(`all('article').length === 60 && all('article:not([data-virtual="1"])').length > 0`);
+  const hydratedAtStart = await js(`all('article:not([data-virtual="1"])').length`);
+  assert.ok(hydratedAtStart <= 25, `expected <= 25 hydrated cards at start, got ${hydratedAtStart}`);
+  assert.equal(await js(`all('article[data-virtual="1"]').length`), 60 - hydratedAtStart, 'off-screen cards are placeholders');
+  await js(`all('article')[45].scrollIntoView()`);
+  await until(`!all('article')[45].dataset.virtual && all('article')[45].textContent.includes('post 815')`);
+  assert.equal(await js(`all('article')[0].dataset.virtual`), '1', 'far-above card 0 is dehydrated');
+  assert.ok(await js(`all('article:not([data-virtual="1"])').length <= 25`), 'hydrated count stays capped at index 45');
+  await js(`all('article')[0].scrollIntoView()`);
+  await until(`!all('article')[0].dataset.virtual && all('article')[0].textContent.includes('post 860')`);
+  assert.equal(await js(`all('article')[45].dataset.virtual`), '1', 'far-below card 45 is dehydrated after scrolling back');
+
+  // A3. Position save caps tail length and falls back to smaller saves without deleting SAVED on quota errors.
+  pages['/s/'] = `<div class="thread">${Array.from({ length: 150 }, (_, i) => post(1150 - i, 1150 - i, text(`tail ${1150 - i} ${'x'.repeat(200)}`))).join('')}</div>`;
+  await js(`click('Odśwież')`);
+  await until(`all('article').length === 150 && Boolean(localStorage.karaFeedPlace3)`);
+  const cappedSave = await js(`JSON.parse(localStorage.karaFeedPlace3)`);
+  assert.ok(cappedSave.posts.length <= 81, `expected saved tail capped at <= 81 posts from index 0, got ${cappedSave.posts.length}`);
+  // Simulate tight quota: reject SAVED payloads > 4000 chars so save() must step down instead of deleting SAVED.
+  await js(`(() => {
+    window._origSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(k, v) {
+      if (k === 'karaFeedPlace3' && String(v).length > 4000) throw new DOMException('QuotaExceeded', 'QuotaExceededError');
+      return window._origSetItem.call(this, k, v);
+    };
+    const feed = root.querySelector('.feed');
+    feed.scrollTop = 5 * feed.clientHeight;
+  })()`);
+  await until(`(() => { try { const s = JSON.parse(localStorage.karaFeedPlace3 || 'null'); return s && s.posts[s.index]?.id === '1145'; } catch { return false; } })()`);
+  const shrunkSave = await js(`JSON.parse(localStorage.karaFeedPlace3)`);
+  assert.ok(shrunkSave.posts.length < cappedSave.posts.length, `expected fallback save to shrink post count (${shrunkSave.posts.length} < ${cappedSave.posts.length})`);
+  // Simulate total quota exhaustion: existing SAVED must be preserved, never deleted.
+  await js(`(() => {
+    Storage.prototype.setItem = function(k, v) {
+      if (k === 'karaFeedPlace3') throw new DOMException('QuotaExceeded', 'QuotaExceededError');
+      return window._origSetItem.call(this, k, v);
+    };
+    const feed = root.querySelector('.feed');
+    feed.scrollTop = 6 * feed.clientHeight;
+  })()`);
+  await pause(700);
+  const preservedAfterFail = await js(`(() => {
+    Storage.prototype.setItem = window._origSetItem;
+    const s = JSON.parse(localStorage.karaFeedPlace3 || 'null');
+    return s && s.posts[s.index]?.id;
+  })()`);
+  assert.equal(preservedAfterFail, '1145', 'SAVED is preserved instead of deleted when every fallback write fails');
+
+  // A4. Subtle favorite marker for data-fav cards renders across Roach light, Roach dark, and Stars themes.
+  pages['/s/'] = `<div class="thread">${post(888, 888, text('fav test post'))}</div>`;
+  await js(`(() => { localStorage.removeItem('karaBookmarks'); click('Odśwież'); })()`);
+  await until(`all('article').length === 1 && all('article')[0].textContent.includes('fav test post')`);
+  assert.equal(await js(`getComputedStyle(all('article')[0].querySelector('.meta'), '::after').content`), 'none', 'unfavorited card has no fav marker');
+  await dblTap(0);
+  await until(`all('article')[0].dataset.fav === '1'`);
+  for (const [cls, label] of [['', 'roach-light'], ['roach-dark', 'roach-dark'], ['stars', 'stars']]) {
+    const style = await js(`(() => {
+      root.host.className = ${JSON.stringify(cls)};
+      const cs = getComputedStyle(all('article')[0].querySelector('.meta'), '::after');
+      return { content: cs.content, color: cs.color, bg: cs.backgroundColor };
+    })()`);
+    assert.ok(style.content.includes('♥'), `fav marker missing in ${label}: ${style.content}`);
+    assert.notEqual(style.bg, 'rgba(0, 0, 0, 0)', `fav marker background transparent in ${label}`);
+  }
+  await dblTap(0);
+  await until(`!all('article')[0].dataset.fav`);
+  assert.equal(await js(`getComputedStyle(all('article')[0].querySelector('.meta'), '::after').content`), 'none', 'fav marker disappears after unfavoriting');
+
+  // A5. Multi-slide carousels load only the visible slide and its immediate neighbors.
+  pages['/s/'] = `<div class="thread">${post(899, 899, Array.from({ length: 6 }, (_, i) => file(`c${i}.png`)).join('') + text('carousel 6'))}</div>`;
+  await js(`click('Odśwież')`);
+  await until(`all('article img').length === 6 && all('article img')[0].naturalWidth > 0`);
+  await pause(300);
+  const slidesAt0 = await js(`all('article img').map(i => Boolean(i.getAttribute('src')))`);
+  assert.deepEqual(slidesAt0, [true, true, false, false, false, false], `at slide 0 only slides 0..1 should load, got ${JSON.stringify(slidesAt0)}`);
+  await js(`(() => {
+    const strip = all('article')[0].querySelector('.media');
+    strip.scrollLeft = 3 * strip.clientWidth;
+  })()`);
+  await until(`Boolean(all('article img')[3].getAttribute('src')) && !all('article img')[0].getAttribute('src')`);
+  const slidesAt3 = await js(`all('article img').map(i => Boolean(i.getAttribute('src')))`);
+  assert.deepEqual(slidesAt3, [false, false, true, true, true, false], `at slide 3 only slides 2..4 should load, got ${JSON.stringify(slidesAt3)}`);
+  pages['/s/'] = origS;
 
   console.log('feed test passed');
 } finally {

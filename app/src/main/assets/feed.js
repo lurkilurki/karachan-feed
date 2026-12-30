@@ -396,7 +396,7 @@
             --rail-bg: #fffdf5e0; --rail-line: #d4a359b3; --rail-fg: #835b36; --rail-shadow: #835b3640;
             --bar: #fffeedf0; --bar-line: #d9bfb7; --bar-fg: #835b36; --bar-on: #800000; --bar-mark: #d4a359;
             --btn-bg: #fffdf5; --btn-line: #d4a359; --btn-fg: #835b36;
-            --item-bg: #d28c001f; --item-line: #d4a35980; --fav-bg: #fbf0d2; --fav-line: #d4a359; --item-fg: #835b36; --item-on-bg: #d28c0047; --item-on-line: #d4a359; --item-on-fg: #800000;
+            --item-bg: #d28c001f; --item-line: #d4a35980; --fav-bg: #fbf0d2; --fav-line: #d4a359; --fav-mark-bg: #ff4d6d22; --fav-mark-line: #c93b5580; --fav-mark-fg: #a61c38; --item-fg: #835b36; --item-on-bg: #d28c0047; --item-on-line: #d4a359; --item-on-fg: #800000;
             --confirm-bg: #ff4d6d1f; --shade: #86825d9e; --sheet-line: #d4a359; --head-line: #d9bfb7; --grip: #835b3647; --switch-off: #f3ead2;
             --art: url(/img/themes/stars_5_2588173d89.png) 0 0 repeat-x, url(/img/themes/mitsuba_1_a033d832ed.png) right bottom no-repeat;
             --art-filter: none; --art-opacity: 1; --art-blend: normal; }
@@ -409,7 +409,7 @@
             --rail-bg: #211b14d9; --rail-line: #d4a3595c; --rail-fg: #efe1cc; --rail-shadow: #00000066;
             --bar: #17130fe8; --bar-line: #3e3225; --bar-fg: #d6c3a8; --bar-on: #ffe5ad; --bar-mark: #d4a359;
             --btn-bg: #282118; --btn-line: #755930; --btn-fg: #e8d8c0;
-            --item-bg: #d4a3591a; --item-line: #d4a35940; --fav-bg: #241d15; --fav-line: #755930; --item-fg: #ebe0cf; --item-on-bg: #d4a35933; --item-on-line: #d4a359; --item-on-fg: #ffe5ad;
+            --item-bg: #d4a3591a; --item-line: #d4a35940; --fav-bg: #241d15; --fav-line: #755930; --fav-mark-bg: #ff4d6d2e; --fav-mark-line: #ff6b8680; --fav-mark-fg: #ff8fa3; --item-fg: #ebe0cf; --item-on-bg: #d4a35933; --item-on-line: #d4a359; --item-on-fg: #ffe5ad;
             --confirm-bg: #ff4d6d29; --shade: #000000a6; --sheet-line: #6d542e; --head-line: #3e3225; --grip: #d4a35959; --switch-off: #2f261b;
             --art: url(/img/themes/stars_5_2588173d89.png) 0 0 repeat-x, url(/img/themes/mitsuba_1_a033d832ed.png) right bottom no-repeat;
             --art-filter: invert(1) hue-rotate(180deg) sepia(0.35) brightness(0.92); --art-opacity: 0.65; --art-blend: lighten; }
@@ -422,7 +422,7 @@
             --rail-bg: rgba(0, 18, 28, 0.72); --rail-line: rgba(255, 255, 255, 0.14); --rail-fg: #f2f8fb; --rail-shadow: rgba(0, 0, 0, 0.35);
             --bar: rgba(0, 12, 20, 0.90); --bar-line: rgba(0, 94, 126, 0.45); --bar-fg: #d6e6ee; --bar-on: #fff; --bar-mark: #00c8ff;
             --btn-bg: rgba(0, 26, 38, 0.90); --btn-line: rgba(0, 120, 158, 0.55); --btn-fg: #cde6f2;
-            --item-bg: rgba(0, 22, 34, 0.72); --item-line: rgba(0, 118, 154, 0.25); --fav-bg: rgba(0, 22, 34, 0.88); --fav-line: rgba(0, 118, 154, 0.36); --item-fg: #eef6fa; --item-on-bg: rgba(0, 94, 126, 0.36); --item-on-line: rgba(0, 200, 255, 0.55); --item-on-fg: #fff;
+            --item-bg: rgba(0, 22, 34, 0.72); --item-line: rgba(0, 118, 154, 0.25); --fav-bg: rgba(0, 22, 34, 0.88); --fav-line: rgba(0, 118, 154, 0.36); --fav-mark-bg: rgba(255, 77, 109, 0.24); --fav-mark-line: rgba(255, 110, 138, 0.55); --fav-mark-fg: #ff8fa3; --item-fg: #eef6fa; --item-on-bg: rgba(0, 94, 126, 0.36); --item-on-line: rgba(0, 200, 255, 0.55); --item-on-fg: #fff;
             --confirm-bg: rgba(34, 10, 18, 0.65); --shade: rgba(0, 0, 0, 0.58); --sheet-line: rgba(0, 120, 158, 0.32); --head-line: rgba(0, 94, 126, 0.42); --grip: rgba(214, 230, 238, 0.28); --switch-off: #0b2430;
             --art: url(/img/themes/stars_1_79f357b3f7.png) 0 0;
             --art-filter: none; --art-opacity: 1; --art-blend: normal; }
@@ -450,6 +450,10 @@
     .board-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
                   background: var(--pill-bg); border: 1px solid var(--pill-line); color: var(--pill-fg);
                   font-size: 12px; font-weight: 700; line-height: 1.2; text-shadow: none; }
+    .card[data-fav="1"] .meta::after { content: '♥'; display: inline-flex; align-items: center; justify-content: center;
+                  padding: 1px 6px; border-radius: 999px;
+                  background: var(--fav-mark-bg); border: 1px solid var(--fav-mark-line); color: var(--fav-mark-fg);
+                  font-size: 11px; font-weight: 700; line-height: 1.2; text-shadow: none; }
     .text { overflow-wrap: anywhere; color: var(--text); }
     .info .caption .text { font-size: 15px; line-height: 1.42; }
     .message .text, .text pre, .text code { white-space: pre-wrap; }
@@ -1303,7 +1307,14 @@
 
   function makeFeed(hooks = {}) {
     const el = make('div', { className: 'feed' });
-    const zoomResets = [];
+    const VIRTUAL_RADIUS = 12;
+    const slots = [];
+    const hydrated = new Set();
+    const makePlaceholder = () => {
+      const slot = make('article', { className: 'card card-slot' });
+      slot.dataset.virtual = '1';
+      return slot;
+    };
     const loadMedia = target => {
       const { src, thumb } = target.dataset;
       if (thumb && target.tagName === 'VIDEO') target.poster = thumb;
@@ -1449,14 +1460,34 @@
     };
     const onResize = () => updateCaptions();
     window.addEventListener('resize', onResize);
-    const resetZoom = () => zoomResets.forEach(fn => fn());
+    const resetZoom = () => hydrated.forEach(i => slots[i]?.zoomReset?.());
     const onVisReset = () => { if (document.hidden) resetZoom(); };
     document.addEventListener('visibilitychange', onVisReset);
 
     // Files load only near the screen and unload again, so long sessions stay light.
+    // Carousels only load the active slide and its immediate neighbors.
+    const syncCarousel = cardEl => {
+      const strip = cardEl.querySelector('.media');
+      if (!strip) return;
+      const slides = strip.querySelectorAll('.slide > img, .slide > video');
+      if (cardEl.dataset.near !== '1') {
+        slides.forEach(unloadMedia);
+        return;
+      }
+      if (slides.length <= 1) {
+        slides.forEach(loadMedia);
+        return;
+      }
+      const at = strip.clientWidth ? Math.round(strip.scrollLeft / strip.clientWidth) : 0;
+      slides.forEach((m, i) => {
+        if (Math.abs(i - at) <= 1) loadMedia(m);
+        else unloadMedia(m);
+      });
+    };
     const near = new IntersectionObserver(entries => entries.forEach(({ target, isIntersecting }) => {
-      if (isIntersecting) loadMedia(target);
-      else unloadMedia(target);
+      if (isIntersecting) target.dataset.near = '1';
+      else delete target.dataset.near;
+      syncCarousel(target);
     }), { root: el, rootMargin: '100% 0px' });
     const visible = new IntersectionObserver(entries => entries.forEach(({ target, intersectionRatio }) => {
       target.dataset.visible = intersectionRatio >= 0.6 ? '1' : '';
@@ -1467,21 +1498,78 @@
       playVisible();
     }), { root: el, threshold: [0, 0.6] });
 
-    const add = posts => {
-      const items = posts.map(p => card(p, zoomResets));
-      for (const item of items) {
-        el.append(item);
-        item.querySelectorAll('.slide > img, .slide > video').forEach(m => near.observe(m));
-        item.querySelectorAll('.slide > video').forEach(v => visible.observe(v));
+    const dehydrate = i => {
+      const slot = slots[i];
+      if (!slot || !slot.hydrated) return;
+      slot.zoomReset?.();
+      slot.zoomReset = null;
+      near.unobserve(slot.el);
+      delete slot.el.dataset.near;
+      slot.el.querySelectorAll('.slide > img, .slide > video').forEach(unloadMedia);
+      slot.el.querySelectorAll('.slide > video').forEach(v => {
+        visible.unobserve(v);
+        v.pause();
+        v.dataset.visible = '';
+        v.dataset.held = '';
+      });
+      const placeholder = makePlaceholder();
+      slot.el.replaceWith(placeholder);
+      slot.el = placeholder;
+      slot.hydrated = false;
+      hydrated.delete(i);
+    };
+    const hydrate = i => {
+      const slot = slots[i];
+      if (!slot || slot.hydrated) return null;
+      const resets = [];
+      const item = card(slot.post, resets);
+      slot.el.replaceWith(item);
+      slot.el = item;
+      slot.hydrated = true;
+      slot.zoomReset = resets[0] || null;
+      hydrated.add(i);
+      near.observe(item);
+      const strip = item.querySelector('.media.many');
+      if (strip) strip.addEventListener('scroll', () => syncCarousel(item), { passive: true });
+      item.querySelectorAll('.slide > video').forEach(v => visible.observe(v));
+      return item;
+    };
+    const sync = () => {
+      if (!slots.length) return;
+      const h = cardHeight();
+      const center = h ? Math.max(0, Math.min(Math.round(el.scrollTop / h) || 0, slots.length - 1)) : 0;
+      const lo = Math.max(0, center - VIRTUAL_RADIUS);
+      const hi = Math.min(slots.length - 1, center + VIRTUAL_RADIUS);
+      for (const i of [...hydrated]) {
+        if (i < lo || i > hi) dehydrate(i);
       }
-      // Measure everything first, then change it, so the browser lays the page out once.
-      const cut = items.map(item => item.querySelector('.caption .text')).filter(text => text && text.scrollHeight > text.clientHeight + 2);
-      cut.forEach(text => { text.nextElementSibling.hidden = false; });
+      const fresh = [];
+      for (let i = lo; i <= hi; i++) {
+        const item = hydrate(i);
+        if (item) fresh.push(item);
+      }
+      if (fresh.length) {
+        // Measure everything first, then change it, so the browser lays the page out once.
+        const cut = fresh.map(item => item.querySelector('.caption .text')).filter(text => text && text.scrollHeight > text.clientHeight + 2);
+        cut.forEach(text => { text.nextElementSibling.hidden = false; });
+      }
+    };
+    el.addEventListener('scroll', sync, { passive: true });
+    const add = posts => {
+      for (const p of posts) {
+        const placeholder = makePlaceholder();
+        slots.push({ post: p, el: placeholder, hydrated: false, zoomReset: null });
+        el.append(placeholder);
+      }
+      sync();
     };
     const destroy = () => {
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisReset);
+      el.removeEventListener('scroll', sync);
       resetZoom();
+      hydrated.clear();
+      slots.length = 0;
       near.disconnect();
       visible.disconnect();
       clearTimeout(snapTimer);
@@ -1491,7 +1579,7 @@
       el.querySelectorAll('video').forEach(v => v.pause());
       el.querySelectorAll('.slide > img, .slide > video').forEach(unloadMedia); // pictures would go on downloading too
     };
-    return { el, add, destroy };
+    return { el, add, sync, destroy };
   }
 
   // ---------- Thread panel and full-screen thread media ----------
@@ -1504,6 +1592,7 @@
   // Every layer is one history entry, so Android's back button closes the top one.
   function openLayer(layer) {
     pauseAll();
+    if (!root.querySelector('.layer')) current?.rememberShown?.();
     history.pushState({ layer: root.querySelectorAll('.layer').length + 1 }, '');
     root.append(layer);
     current?.save();
@@ -1729,8 +1818,9 @@
     if (fileIdx > 0) layer.dataset.aligning = '1';
     openLayer(layer);
     viewer.add(withMedia);
+    viewer.el.children[startIdx].scrollIntoView();
+    viewer.sync();
     const item = viewer.el.children[startIdx];
-    item.scrollIntoView();
     const media = item.querySelector('.media');
     let alignTries = 0;
     const alignSlide = () => {
@@ -2600,10 +2690,14 @@
     const rememberedKeys = new Set();
     let seenCleared = false;
     let hiddenBySeen = 0;
+    const currentIndex = () => Math.max(0, Math.min(Math.round(feed.el.scrollTop / feed.el.clientHeight) || 0, shown.length - 1));
     const state = current = {
       board,
       page: saved ? saved.page : startPage - 1,
       save,
+      rememberShown: () => {
+        if (current === state && shown.length && feed.el.clientHeight) rememberShown(currentIndex());
+      },
       destroy: feed.destroy,
       abort: new _AbortController(),
       clearSeenMemory: () => {
@@ -2670,35 +2764,60 @@
     // Android can stop the app in the background, so the place is stored rather than only kept in memory.
     function save() {
       if (current !== state || !shown.length || !feed.el.clientHeight) return false;
-      const index = Math.max(0, Math.min(Math.round(feed.el.scrollTop / feed.el.clientHeight) || 0, shown.length - 1));
+      const index = currentIndex();
       // Record actually viewed cards outside write(), so a quota error on SAVED never drops history.
       rememberShown(index);
-      // Everything below is kept: feeds continue from the next page, so a dropped post would never be shown again.
-      const write = before => {
+      // Cap both post count and serialized size, stepping down on quota errors instead of deleting SAVED.
+      const SAVED_MAX_CHARS = 512 * 1024;
+      const SAVED_LADDER = [
+        [50, 80, 0],
+        [10, 40, 0],
+        [0, 10, 0],
+        [0, 0, 0],
+        [0, 0, 4000],
+      ];
+      const thread = [...root.querySelectorAll('.layer')].reverse().find(layer => layer.thread)?.thread;
+      let cacheCleared = false;
+      let wrote = '';
+      let bestPlace = '';
+      for (let step = 0; step < SAVED_LADDER.length; step++) {
+        const [before, after, maxHtml] = SAVED_LADDER[step];
         const from = Math.max(0, index - before);
-        const posts = shown.slice(from).map(p => ({ ...p, files: [...p.files] }));
-        const thread = [...root.querySelectorAll('.layer')].reverse().find(layer => layer.thread)?.thread;
+        const to = Math.min(shown.length, index + 1 + after);
+        const posts = shown.slice(from, to).map(p => ({
+          ...p,
+          html: maxHtml && p.html.length > maxHtml ? p.html.slice(0, maxHtml) : p.html,
+          files: [...p.files],
+        }));
         const place = JSON.stringify({ at: Date.now(), board, page: state.page, pages: [...pages], posts, index: index - from, thread });
-        try { history.replaceState({ ...history.state, place }, ''); } catch { /* too large or too often */ }
+        if (place.length > SAVED_MAX_CHARS && step < SAVED_LADDER.length - 1) continue;
+        if (!bestPlace) bestPlace = place;
         try {
           localStorage.setItem(SAVED, place);
+          wrote = place;
+          break;
         } catch {
-          // Give SAVED priority over the offline cache before shrinking the history window.
-          try { localStorage.removeItem('karaFeedCache'); } catch { /* storage off */ }
-          localStorage.setItem(SAVED, place);
+          if (!cacheCleared) {
+            cacheCleared = true;
+            // Give SAVED priority over the offline cache before shrinking the saved window.
+            try { localStorage.removeItem('karaFeedCache'); } catch { /* storage off */ }
+            try {
+              localStorage.setItem(SAVED, place);
+              wrote = place;
+              break;
+            } catch { /* fall through to smaller window */ }
+          }
         }
+      }
+      if (wrote || bestPlace) {
+        try { history.replaceState({ ...history.state, place: wrote || bestPlace }, ''); } catch { /* too large or too often */ }
+      }
+      if (!wrote) return false;
+      if (!cacheCleared) {
         try {
           const cachePosts = shown.slice(index, index + 20).map(p => ({ ...p, files: [...p.files] }));
           localStorage.setItem('karaFeedCache', JSON.stringify({ at: Date.now(), board, posts: cachePosts }));
         } catch { /* storage off */ }
-      };
-      try {
-        write(50);
-      } catch {
-        try { write(0); } catch {
-          try { localStorage.removeItem(SAVED); } catch {}
-          return false;
-        }
       }
       return true;
     }
@@ -2715,7 +2834,7 @@
       feed.add(posts);
       feed.el.append(status);
       shown.push(...posts);
-      if (waiting) feed.el.scrollTop = top;
+      if (waiting) { feed.el.scrollTop = top; feed.sync(); }
       if (!observerPaused) more.observe(status);
     }
 
@@ -2919,6 +3038,7 @@
     const safeIndex = Math.max(0, Math.min(saved.posts.slice(0, saved.index).filter(p => !isNsfwPost(p)).length, safePosts.length - 1));
     addPosts(safePosts);
     feed.el.scrollTop = safeIndex * feed.el.clientHeight;
+    feed.sync();
   }
 
   // ---------- Start ----------
