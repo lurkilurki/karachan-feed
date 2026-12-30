@@ -121,6 +121,141 @@ class CoreUnitTest {
         assertNull(prefs.getString("update_required_version", null))
     }
 
+    @Test
+    fun updateChecker_redirectFallbackPreservesSavedSha256InCheckResult() {
+        val prefs = InMemoryPrefs()
+        val hash = "c".repeat(64)
+        val releaseUrl = "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.36"
+        val apkUrl = "https://github.com/lurkilurki/karachan-feed/releases/download/v2.36/karachan-feed-2.36.apk"
+        val apiUpdate = AvailableUpdate("2.36", releaseUrl, apkUrl, hash)
+
+        val first = UpdateChecker.checkWithFetchers(
+            prefs = prefs,
+            currentVersion = "2.35",
+            force = true,
+            nowMs = 1_000L,
+            fetchApi = { UpdateCheckResult.Available(apiUpdate) },
+            fetchRedirect = { throw AssertionError("redirect should not run when API succeeds") },
+            onLogWarning = {},
+        )
+        assertEquals(UpdateCheckResult.Available(apiUpdate), first)
+
+        // Next check hits API rate limit; redirect returns same version & asset URL without digest.
+        val redirectUpdate = AvailableUpdate("2.36", releaseUrl, apkUrl, apkSha256 = null)
+        val second = UpdateChecker.checkWithFetchers(
+            prefs = prefs,
+            currentVersion = "2.35",
+            force = false,
+            nowMs = 2_000L,
+            fetchApi = { UpdateCheckResult.Failed("HTTP 403") },
+            fetchRedirect = { UpdateCheckResult.Available(redirectUpdate) },
+            onLogWarning = {},
+        )
+        assertEquals(UpdateCheckResult.Available(apiUpdate), second)
+        assertEquals(hash, UpdateChecker.getRequiredUpdate(prefs, "2.35")?.apkSha256)
+
+        // Redirect for the same version but a different asset URL must NOT reuse the old digest.
+        val differentAssetUrl = "https://github.com/lurkilurki/karachan-feed/releases/download/v2.36/karachan-feed-alt.apk"
+        val third = UpdateChecker.checkWithFetchers(
+            prefs = prefs,
+            currentVersion = "2.35",
+            force = true,
+            nowMs = 3_000L,
+            fetchApi = { UpdateCheckResult.Failed("HTTP 403") },
+            fetchRedirect = {
+                UpdateCheckResult.Available(AvailableUpdate("2.36", releaseUrl, differentAssetUrl, apkSha256 = null))
+            },
+            onLogWarning = {},
+        )
+        assertEquals(
+            UpdateCheckResult.Available(AvailableUpdate("2.36", releaseUrl, differentAssetUrl, apkSha256 = null)),
+            third,
+        )
+        assertNull(UpdateChecker.getRequiredUpdate(prefs, "2.35")?.apkSha256)
+
+        // Restore digest, then verify a newer version without digest does NOT inherit the old digest.
+        UpdateChecker.saveRequiredUpdate(prefs, apiUpdate)
+        val v237 = AvailableUpdate(
+            version = "2.37",
+            releaseUrl = "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.37",
+            apkUrl = "https://github.com/lurkilurki/karachan-feed/releases/download/v2.37/karachan-feed-2.37.apk",
+            apkSha256 = null,
+        )
+        val fourth = UpdateChecker.checkWithFetchers(
+            prefs = prefs,
+            currentVersion = "2.35",
+            force = true,
+            nowMs = 4_000L,
+            fetchApi = { UpdateCheckResult.Failed("HTTP 403") },
+            fetchRedirect = { UpdateCheckResult.Available(v237) },
+            onLogWarning = {},
+        )
+        assertEquals(UpdateCheckResult.Available(v237), fourth)
+        assertNull(UpdateChecker.getRequiredUpdate(prefs, "2.35")?.apkSha256)
+    }
+
+    @Test
+    fun updateChecker_checkThrottlingFailureAndUpToDate() {
+        val prefs = InMemoryPrefs()
+        val now = 10_000_000L
+        val upToDate = UpdateChecker.checkWithFetchers(
+            prefs = prefs,
+            currentVersion = "2.35",
+            force = false,
+            nowMs = now,
+            fetchApi = { UpdateCheckResult.UpToDate("2.35") },
+            fetchRedirect = { throw AssertionError("redirect should not run") },
+            onLogWarning = {},
+        )
+        assertEquals(UpdateCheckResult.UpToDate("2.35"), upToDate)
+
+        // Within 6h interval and not forced -> Skipped.
+        val skipped = UpdateChecker.checkWithFetchers(
+            prefs = prefs,
+            currentVersion = "2.35",
+            force = false,
+            nowMs = now + 60_000L,
+            fetchApi = { throw AssertionError("API should not run while throttled") },
+            fetchRedirect = { throw AssertionError("redirect should not run while throttled") },
+            onLogWarning = {},
+        )
+        assertEquals(UpdateCheckResult.Skipped, skipped)
+
+        // Both API and redirect fail -> returns API error and does not wipe saved update.
+        val hash = "d".repeat(64)
+        val saved = AvailableUpdate(
+            version = "2.36",
+            releaseUrl = "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.36",
+            apkUrl = "https://github.com/lurkilurki/karachan-feed/releases/download/v2.36/karachan-feed-2.36.apk",
+            apkSha256 = hash,
+        )
+        UpdateChecker.saveRequiredUpdate(prefs, saved)
+        val failed = UpdateChecker.checkWithFetchers(
+            prefs = prefs,
+            currentVersion = "2.35",
+            force = false,
+            nowMs = now + 120_000L,
+            fetchApi = { UpdateCheckResult.Failed("HTTP 503") },
+            fetchRedirect = { UpdateCheckResult.Failed("brak połączenia") },
+            onLogWarning = {},
+        )
+        assertEquals(UpdateCheckResult.Failed("HTTP 503"), failed)
+        assertEquals(saved, UpdateChecker.getRequiredUpdate(prefs, "2.35"))
+
+        // Subsequent UpToDate clears the saved required update.
+        val cleared = UpdateChecker.checkWithFetchers(
+            prefs = prefs,
+            currentVersion = "2.35",
+            force = true,
+            nowMs = now + 180_000L,
+            fetchApi = { UpdateCheckResult.UpToDate("2.35") },
+            fetchRedirect = { throw AssertionError("redirect should not run") },
+            onLogWarning = {},
+        )
+        assertEquals(UpdateCheckResult.UpToDate("2.35"), cleared)
+        assertNull(UpdateChecker.getRequiredUpdate(prefs, "2.35"))
+    }
+
     private class InMemoryPrefs : android.content.SharedPreferences {
         private val data = mutableMapOf<String, Any?>()
         override fun getAll(): MutableMap<String, *> = data.toMutableMap()

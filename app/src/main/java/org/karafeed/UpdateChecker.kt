@@ -131,7 +131,8 @@ object UpdateChecker {
         if (!isAllowedReleaseUrl(update.releaseUrl)) return
         val apkUrl = update.apkUrl?.takeIf { isAllowedApkUrl(it) }
         val existingVersion = normalizeVersion(prefs.getString(KEY_REQUIRED_VERSION, null))
-        val existingSha = if (existingVersion == version) {
+        val existingApkUrl = prefs.getString(KEY_REQUIRED_APK_URL, null)?.takeIf { isAllowedApkUrl(it) }
+        val existingSha = if (existingVersion == version && apkUrl != null && existingApkUrl == apkUrl) {
             parseSha256Digest(prefs.getString(KEY_REQUIRED_APK_SHA256, null))
         } else {
             null
@@ -174,34 +175,57 @@ object UpdateChecker {
             .apply()
     }
 
-    fun check(prefs: SharedPreferences, currentVersion: String?, force: Boolean = false): UpdateCheckResult {
+    fun check(prefs: SharedPreferences, currentVersion: String?, force: Boolean = false): UpdateCheckResult =
+        checkWithFetchers(
+            prefs = prefs,
+            currentVersion = currentVersion,
+            force = force,
+            fetchApi = ::checkViaApi,
+            fetchRedirect = ::checkViaRedirect,
+        )
+
+    internal fun checkWithFetchers(
+        prefs: SharedPreferences,
+        currentVersion: String?,
+        force: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
+        fetchApi: (String) -> UpdateCheckResult,
+        fetchRedirect: (String) -> UpdateCheckResult,
+        onLogWarning: (String) -> Unit = { Log.w(TAG, it) },
+    ): UpdateCheckResult {
         val current = normalizeVersion(currentVersion) ?: return UpdateCheckResult.Failed("nieznana wersja")
-        val now = System.currentTimeMillis()
         val hasRequired = getRequiredUpdate(prefs, current) != null
         if (!force && !hasRequired) {
             val lastCheck = prefs.getLong(KEY_LAST_CHECK, 0L)
-            if (lastCheck in 1..now && now - lastCheck < CHECK_INTERVAL_MS) return UpdateCheckResult.Skipped
+            if (lastCheck in 1..nowMs && nowMs - lastCheck < CHECK_INTERVAL_MS) return UpdateCheckResult.Skipped
         }
 
-        val apiResult = checkViaApi(current)
+        val apiResult = fetchApi(current)
         val outcome = if (apiResult is UpdateCheckResult.Failed) {
-            Log.w(TAG, "API check failed (${apiResult.reason}), trying redirect fallback")
-            val webResult = checkViaRedirect(current)
+            onLogWarning("API check failed (${apiResult.reason}), trying redirect fallback")
+            val webResult = fetchRedirect(current)
             if (webResult is UpdateCheckResult.Failed) apiResult else webResult
         } else {
             apiResult
         }
 
-        when (outcome) {
-            is UpdateCheckResult.Available -> saveRequiredUpdate(prefs, outcome.update)
+        return when (outcome) {
+            is UpdateCheckResult.Available -> {
+                saveRequiredUpdate(prefs, outcome.update)
+                val persisted = getRequiredUpdate(prefs, current)
+                if (persisted != null) UpdateCheckResult.Available(persisted) else outcome
+            }
             is UpdateCheckResult.UpToDate -> {
                 clearRequiredUpdate(prefs)
-                prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
+                prefs.edit().putLong(KEY_LAST_CHECK, nowMs).apply()
+                outcome
             }
-            is UpdateCheckResult.Failed -> Log.w(TAG, "update check failed: ${outcome.reason}")
-            UpdateCheckResult.Skipped -> Unit
+            is UpdateCheckResult.Failed -> {
+                onLogWarning("update check failed: ${outcome.reason}")
+                outcome
+            }
+            UpdateCheckResult.Skipped -> outcome
         }
-        return outcome
     }
 
     private fun checkViaRedirect(current: String): UpdateCheckResult {

@@ -885,6 +885,10 @@
         throw new Error(`HTTP ${response.status}`);
       }
       const total = Number(response.headers.get('content-length')) || 0;
+      if (total > 150 * 1024 * 1024) {
+        response.body.cancel().catch(() => {});
+        throw new Error('plik jest zbyt duży');
+      }
       id = _saver.begin(SAVE_TOKEN, filename);
       if (id < 0) throw new Error('nie można utworzyć pliku');
       const reader = response.body.getReader();

@@ -663,7 +663,7 @@ class MainActivity : Activity() {
             pendingInstallState = PendingInstallState.FROM_BACKGROUND_DOWNLOAD
             return
         }
-        when (val result = UpdateInstaller.launchInstaller(this, apkFile)) {
+        when (val result = UpdateInstaller.launchInstaller(this, apkFile, update.apkSha256)) {
             UpdateInstallResult.Launched -> {
                 pendingInstallApk = null
                 pendingInstallState = PendingInstallState.NONE
