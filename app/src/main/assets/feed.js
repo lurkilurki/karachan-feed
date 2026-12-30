@@ -1500,6 +1500,7 @@
   // Every layer is one history entry, so Android's back button closes the top one.
   function openLayer(layer) {
     pauseAll();
+    if (!root.querySelector('.layer')) current?.rememberShown?.();
     history.pushState({ layer: root.querySelectorAll('.layer').length + 1 }, '');
     root.append(layer);
     current?.save();
@@ -2596,10 +2597,14 @@
     const rememberedKeys = new Set();
     let seenCleared = false;
     let hiddenBySeen = 0;
+    const currentIndex = () => Math.max(0, Math.min(Math.round(feed.el.scrollTop / feed.el.clientHeight) || 0, shown.length - 1));
     const state = current = {
       board,
       page: saved ? saved.page : startPage - 1,
       save,
+      rememberShown: () => {
+        if (current === state && shown.length && feed.el.clientHeight) rememberShown(currentIndex());
+      },
       destroy: feed.destroy,
       abort: new _AbortController(),
       clearSeenMemory: () => {
@@ -2666,7 +2671,7 @@
     // Android can stop the app in the background, so the place is stored rather than only kept in memory.
     function save() {
       if (current !== state || !shown.length || !feed.el.clientHeight) return false;
-      const index = Math.max(0, Math.min(Math.round(feed.el.scrollTop / feed.el.clientHeight) || 0, shown.length - 1));
+      const index = currentIndex();
       // Record actually viewed cards outside write(), so a quota error on SAVED never drops history.
       rememberShown(index);
       // Everything below is kept: feeds continue from the next page, so a dropped post would never be shown again.
