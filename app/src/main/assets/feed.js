@@ -396,7 +396,7 @@
             --rail-bg: #fffdf5e0; --rail-line: #d4a359b3; --rail-fg: #835b36; --rail-shadow: #835b3640;
             --bar: #fffeedf0; --bar-line: #d9bfb7; --bar-fg: #835b36; --bar-on: #800000; --bar-mark: #d4a359;
             --btn-bg: #fffdf5; --btn-line: #d4a359; --btn-fg: #835b36;
-            --item-bg: #d28c001f; --item-line: #d4a35980; --fav-bg: #fbf0d2; --fav-line: #d4a359; --item-fg: #835b36; --item-on-bg: #d28c0047; --item-on-line: #d4a359; --item-on-fg: #800000;
+            --item-bg: #d28c001f; --item-line: #d4a35980; --fav-bg: #fbf0d2; --fav-line: #d4a359; --fav-mark-bg: #ff4d6d22; --fav-mark-line: #c93b5580; --fav-mark-fg: #a61c38; --item-fg: #835b36; --item-on-bg: #d28c0047; --item-on-line: #d4a359; --item-on-fg: #800000;
             --confirm-bg: #ff4d6d1f; --shade: #86825d9e; --sheet-line: #d4a359; --head-line: #d9bfb7; --grip: #835b3647; --switch-off: #f3ead2;
             --art: url(/img/themes/stars_5_2588173d89.png) 0 0 repeat-x, url(/img/themes/mitsuba_1_a033d832ed.png) right bottom no-repeat;
             --art-filter: none; --art-opacity: 1; --art-blend: normal; }
@@ -409,7 +409,7 @@
             --rail-bg: #211b14d9; --rail-line: #d4a3595c; --rail-fg: #efe1cc; --rail-shadow: #00000066;
             --bar: #17130fe8; --bar-line: #3e3225; --bar-fg: #d6c3a8; --bar-on: #ffe5ad; --bar-mark: #d4a359;
             --btn-bg: #282118; --btn-line: #755930; --btn-fg: #e8d8c0;
-            --item-bg: #d4a3591a; --item-line: #d4a35940; --fav-bg: #241d15; --fav-line: #755930; --item-fg: #ebe0cf; --item-on-bg: #d4a35933; --item-on-line: #d4a359; --item-on-fg: #ffe5ad;
+            --item-bg: #d4a3591a; --item-line: #d4a35940; --fav-bg: #241d15; --fav-line: #755930; --fav-mark-bg: #ff4d6d2e; --fav-mark-line: #ff6b8680; --fav-mark-fg: #ff8fa3; --item-fg: #ebe0cf; --item-on-bg: #d4a35933; --item-on-line: #d4a359; --item-on-fg: #ffe5ad;
             --confirm-bg: #ff4d6d29; --shade: #000000a6; --sheet-line: #6d542e; --head-line: #3e3225; --grip: #d4a35959; --switch-off: #2f261b;
             --art: url(/img/themes/stars_5_2588173d89.png) 0 0 repeat-x, url(/img/themes/mitsuba_1_a033d832ed.png) right bottom no-repeat;
             --art-filter: invert(1) hue-rotate(180deg) sepia(0.35) brightness(0.92); --art-opacity: 0.65; --art-blend: lighten; }
@@ -422,7 +422,7 @@
             --rail-bg: rgba(0, 18, 28, 0.72); --rail-line: rgba(255, 255, 255, 0.14); --rail-fg: #f2f8fb; --rail-shadow: rgba(0, 0, 0, 0.35);
             --bar: rgba(0, 12, 20, 0.90); --bar-line: rgba(0, 94, 126, 0.45); --bar-fg: #d6e6ee; --bar-on: #fff; --bar-mark: #00c8ff;
             --btn-bg: rgba(0, 26, 38, 0.90); --btn-line: rgba(0, 120, 158, 0.55); --btn-fg: #cde6f2;
-            --item-bg: rgba(0, 22, 34, 0.72); --item-line: rgba(0, 118, 154, 0.25); --fav-bg: rgba(0, 22, 34, 0.88); --fav-line: rgba(0, 118, 154, 0.36); --item-fg: #eef6fa; --item-on-bg: rgba(0, 94, 126, 0.36); --item-on-line: rgba(0, 200, 255, 0.55); --item-on-fg: #fff;
+            --item-bg: rgba(0, 22, 34, 0.72); --item-line: rgba(0, 118, 154, 0.25); --fav-bg: rgba(0, 22, 34, 0.88); --fav-line: rgba(0, 118, 154, 0.36); --fav-mark-bg: rgba(255, 77, 109, 0.24); --fav-mark-line: rgba(255, 110, 138, 0.55); --fav-mark-fg: #ff8fa3; --item-fg: #eef6fa; --item-on-bg: rgba(0, 94, 126, 0.36); --item-on-line: rgba(0, 200, 255, 0.55); --item-on-fg: #fff;
             --confirm-bg: rgba(34, 10, 18, 0.65); --shade: rgba(0, 0, 0, 0.58); --sheet-line: rgba(0, 120, 158, 0.32); --head-line: rgba(0, 94, 126, 0.42); --grip: rgba(214, 230, 238, 0.28); --switch-off: #0b2430;
             --art: url(/img/themes/stars_1_79f357b3f7.png) 0 0;
             --art-filter: none; --art-opacity: 1; --art-blend: normal; }
@@ -450,6 +450,10 @@
     .board-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
                   background: var(--pill-bg); border: 1px solid var(--pill-line); color: var(--pill-fg);
                   font-size: 12px; font-weight: 700; line-height: 1.2; text-shadow: none; }
+    .card[data-fav="1"] .meta::after { content: '♥'; display: inline-flex; align-items: center; justify-content: center;
+                  padding: 1px 6px; border-radius: 999px;
+                  background: var(--fav-mark-bg); border: 1px solid var(--fav-mark-line); color: var(--fav-mark-fg);
+                  font-size: 11px; font-weight: 700; line-height: 1.2; text-shadow: none; }
     .text { overflow-wrap: anywhere; color: var(--text); }
     .info .caption .text { font-size: 15px; line-height: 1.42; }
     .message .text, .text pre, .text code { white-space: pre-wrap; }
