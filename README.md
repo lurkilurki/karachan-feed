@@ -64,9 +64,11 @@ Aby zbudować podpisane wydanie release, ustaw właściwości Gradle lub zmienne
 - `RELEASE_KEY_ALIAS`
 - `RELEASE_KEY_PASSWORD`
 
-Bez nich build release jest podpisywany lokalnym kluczem debug, co wystarcza do instalacji na własnym telefonie, ale nie do publicznej dystrybucji.
+Build release wymaga klucza release: bez `RELEASE_STORE_FILE` kończy się błędem i nie jest podpisywany kluczem debug. Do lokalnej weryfikacji builda release bez klucza można jawnie włączyć podpis kluczem debug flagą `-PallowDebugSignedRelease=true`; taki APK nie nadaje się do publicznej dystrybucji.
 
-> Uwaga: w wydaniu 2.36 build release bez klucza release ma kończyć się błędem zamiast podpisywania kluczem debug. Oficjalne wydania buduje się wyłącznie z kluczem release.
+```sh
+./gradlew --no-daemon assembleRelease -PallowDebugSignedRelease=true
+```
 
 ## Testy regresyjne
 
@@ -94,7 +96,7 @@ Testy jednostkowe Kotlin i lint można uruchomić lokalnie:
 
 Raporty trafiają do `app/build/reports/tests/testDebugUnitTest/` oraz `app/build/reports/lint-results-debug.html`. Lint korzysta z baseline `app/lint-baseline.xml`: istniejące ostrzeżenia są odfiltrowane, a nowe problemy są zgłaszane. Po świadomym zaakceptowaniu nowych ostrzeżeń baseline można odświeżyć poleceniem `./gradlew --no-daemon updateLintBaseline`.
 
-GitHub Actions uruchamia testy przeglądarkowe, testy jednostkowe Kotlin (`testDebugUnitTest`), lint (`lintDebug`) oraz buduje debug APK (`assembleDebug`) przy każdym pushu na gałąź i pull requeście (push tagów nie uruchamia osobnego przebiegu). CI nie buduje APK release, bo wymaga on klucza release, którego CI nie ma. Zadanie przeglądarkowe testuje feed w JavaScript, testy jednostkowe sprawdzają logikę `UpdateChecker` i helpery `MediaSaver`, a zadanie Android kompiluje aplikację natywną i uruchamia lint. CI zapisuje jako artefakty wyłącznie raporty (wyniki JUnit, raporty lintu i log testu feedu), bez plików APK. Natywne działanie MediaStore wymaga weryfikacji na urządzeniu.
+GitHub Actions uruchamia testy przeglądarkowe, testy jednostkowe Kotlin (`testDebugUnitTest`), lint (`lintDebug`) oraz buduje debug APK (`assembleDebug`) przy każdym pushu na gałąź i pull requeście (push tagów nie uruchamia osobnego przebiegu). CI sprawdza też build release w osobnym kroku `assembleRelease -PallowDebugSignedRelease=true`, bo klucz release nie jest dostępny w CI; bez tej flagi `assembleRelease` celowo kończy się błędem. Zadanie przeglądarkowe testuje feed w JavaScript, testy jednostkowe sprawdzają logikę `UpdateChecker` i helpery `MediaSaver`, a zadanie Android kompiluje aplikację natywną i uruchamia lint. CI zapisuje jako artefakty wyłącznie raporty (wyniki JUnit, raporty lintu i log testu feedu), bez plików APK. Natywne działanie MediaStore wymaga weryfikacji na urządzeniu.
 
 ## Proces wydania
 

@@ -49,8 +49,11 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
-      # No assembleRelease: a release build requires the release signing key, which CI does not have.
       - run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      # Release packaging sanity check without the release key (kept out of CI).
+      # -PallowDebugSignedRelease=true is the explicit opt-in for a debug-signed release build;
+      # without it assembleRelease fails on purpose. The APK is not uploaded.
+      - run: ./gradlew --no-daemon assembleRelease -PallowDebugSignedRelease=true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
