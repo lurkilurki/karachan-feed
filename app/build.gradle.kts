@@ -1,5 +1,12 @@
 plugins { id("com.android.application") }
 
+val releaseStorePath = providers.gradleProperty("RELEASE_STORE_FILE")
+    .orElse(providers.environmentVariable("RELEASE_STORE_FILE")).orNull
+val hasReleaseKey = !releaseStorePath.isNullOrBlank()
+val allowDebugSignedRelease = providers.gradleProperty("allowDebugSignedRelease")
+    .map { it.equals("true", ignoreCase = true) }
+    .getOrElse(false)
+
 android {
     namespace = "org.karafeed"
     compileSdk = 36
@@ -11,11 +18,9 @@ android {
         versionName = "2.35"
     }
     signingConfigs {
-        val storePath = providers.gradleProperty("RELEASE_STORE_FILE")
-            .orElse(providers.environmentVariable("RELEASE_STORE_FILE")).orNull
-        if (!storePath.isNullOrBlank()) {
+        if (hasReleaseKey) {
             create("release") {
-                storeFile = file(storePath)
+                storeFile = file(releaseStorePath!!)
                 storePassword = providers.gradleProperty("RELEASE_STORE_PASSWORD")
                     .orElse(providers.environmentVariable("RELEASE_STORE_PASSWORD")).orNull
                 keyAlias = providers.gradleProperty("RELEASE_KEY_ALIAS")
@@ -32,8 +37,33 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Uses RELEASE_STORE_FILE signing config when provided; falls back to debug key for local sideload builds.
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = when {
+                hasReleaseKey -> signingConfigs.getByName("release")
+                allowDebugSignedRelease -> signingConfigs.getByName("debug")
+                else -> null
+            }
+        }
+    }
+}
+
+val releasePackagingTasks = setOf(
+    "assembleRelease",
+    "packageRelease",
+    "bundleRelease",
+    "packageReleaseBundle",
+    "signReleaseBundle",
+)
+
+tasks.matching { it.name in releasePackagingTasks }.configureEach {
+    val configuredReleaseKey = hasReleaseKey
+    val allowDebugOptIn = allowDebugSignedRelease
+    doFirst {
+        if (!configuredReleaseKey && !allowDebugOptIn) {
+            throw GradleException(
+                "Release build requires RELEASE_STORE_FILE (and signing credentials). " +
+                    "Refusing to sign a release build with the debug key. " +
+                    "For local or CI verification without a release key, pass -PallowDebugSignedRelease=true.",
+            )
         }
     }
 }
