@@ -92,6 +92,7 @@ class MainActivity : Activity() {
     private val isOfficialBuild by lazy { isOfficialSigningCert() }
     private var backCallback: OnBackInvokedCallback? = null
     private var webDestroyed = false
+    private var webViewUnavailable = false
     private val updateCheckRunning = AtomicBoolean(false)
     private val updateDownloadRunning = AtomicBoolean(false)
     private val updateDownloadCancelled = AtomicBoolean(false)
@@ -103,10 +104,41 @@ class MainActivity : Activity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         volumeControlStream = AudioManager.STREAM_MUSIC
         lastSystemDark = isSystemDark()
+        frame = FrameLayout(this).apply {
+            setOnApplyWindowInsetsListener { v, insets ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
+                    )
+                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                    WindowInsets.CONSUMED
+                } else {
+                    @Suppress("DEPRECATION")
+                    v.setPadding(
+                        insets.systemWindowInsetLeft,
+                        insets.systemWindowInsetTop,
+                        insets.systemWindowInsetRight,
+                        insets.systemWindowInsetBottom,
+                    )
+                    @Suppress("DEPRECATION")
+                    insets.consumeSystemWindowInsets()
+                }
+            }
+        }
+        setContentView(frame)
+
         // Android keeps this state when it stops the app in the background, but not after the user closes it.
         val returning = (savedInstanceState != null).toString()
         // Only a script that runs before the page's own can keep the save token from them, so older WebViews cannot save.
-        val atDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        val atDocumentStart = try {
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        } catch (_: Exception) {
+            handleWebViewUnavailable()
+            return
+        } catch (_: UnsatisfiedLinkError) {
+            handleWebViewUnavailable()
+            return
+        }
         val feedScript = assets.open("feed.js").bufferedReader().use { it.readText() }
             .replace("@SAVE_TOKEN@", if (atDocumentStart) saveToken else "")
             .replace("@RETURNING@", returning)
@@ -126,7 +158,16 @@ class MainActivity : Activity() {
             }
         }
 
-        web = WebView(this).apply {
+        val createdWeb = try {
+            WebView(this)
+        } catch (_: Exception) {
+            handleWebViewUnavailable()
+            return
+        } catch (_: UnsatisfiedLinkError) {
+            handleWebViewUnavailable()
+            return
+        }
+        web = createdWeb.apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
@@ -305,32 +346,10 @@ class MainActivity : Activity() {
                 openExternalHttpUrl(url)
             }
         }
-        frame = FrameLayout(this).apply {
-            addView(web, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            ))
-            setOnApplyWindowInsetsListener { v, insets ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    val bars = insets.getInsets(
-                        WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
-                    )
-                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                    WindowInsets.CONSUMED
-                } else {
-                    @Suppress("DEPRECATION")
-                    v.setPadding(
-                        insets.systemWindowInsetLeft,
-                        insets.systemWindowInsetTop,
-                        insets.systemWindowInsetRight,
-                        insets.systemWindowInsetBottom,
-                    )
-                    @Suppress("DEPRECATION")
-                    insets.consumeSystemWindowInsets()
-                }
-            }
-        }
-        setContentView(frame)
+        frame.addView(web, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+        ))
         colorBars()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backCallback = OnBackInvokedCallback { handleBack() }.also {
@@ -685,7 +704,7 @@ class MainActivity : Activity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         if (intent.action != Intent.ACTION_VIEW) return
         val data = intent.data ?: return
-        if (!isSite(data) || isFinishing || isDestroyed) return
+        if (webViewUnavailable || !isSite(data) || isFinishing || isDestroyed) return
         if (!webDestroyed && !(isOfficialBuild && requiredUpdate != null)) {
             errorDialog?.dismiss()
             errorDialog = null
@@ -739,6 +758,49 @@ class MainActivity : Activity() {
         return recent.size > MAX_CRASH_RECREATES // recent includes this one
     }
 
+    private fun handleWebViewUnavailable() {
+        webDestroyed = true
+        webViewUnavailable = true
+        colorBars()
+        showWebViewUnavailableDialog()
+    }
+
+    private fun showWebViewUnavailableDialog() {
+        if (isFinishing || isDestroyed || errorDialog?.isShowing == true) return
+        errorDialog = AlertDialog.Builder(this)
+            .setTitle("Android System WebView niedostępny")
+            .setMessage(
+                "Nie można uruchomić silnika przeglądarki — Android System WebView może być wyłączony lub właśnie się aktualizuje. " +
+                    "Włącz albo zaktualizuj Android System WebView w Sklepie Play i spróbuj ponownie.",
+            )
+            .setPositiveButton("Otwórz w Sklepie Play") { _, _ ->
+                errorDialog = null
+                openWebViewInPlayStore()
+            }
+            .setNeutralButton("Spróbuj ponownie") { _, _ ->
+                errorDialog = null
+                recreate()
+            }
+            .setNegativeButton("Zamknij") { _, _ ->
+                errorDialog = null
+                finish()
+            }
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun openWebViewInPlayStore() {
+        val marketIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("market://details?id=com.google.android.webview"),
+        ).addCategory(Intent.CATEGORY_BROWSABLE)
+        try {
+            startActivity(marketIntent)
+        } catch (_: ActivityNotFoundException) {
+            openExternalHttpUrl("https://play.google.com/store/apps/details?id=com.google.android.webview")
+        }
+    }
+
     private fun showRendererCrashDialog() {
         if (isFinishing || isDestroyed) return
         errorDialog?.dismiss()
@@ -785,7 +847,7 @@ class MainActivity : Activity() {
             else -> R.color.roach_bg
         })
         frame.setBackgroundColor(color)
-        web.setBackgroundColor(color)
+        if (!webDestroyed && ::web.isInitialized) web.setBackgroundColor(color)
         window.decorView.setBackgroundColor(color)
         // Android 15 and later ignore these and show the window background instead.
         window.statusBarColor = color
@@ -921,9 +983,15 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
-        if (!webDestroyed) web.onPause()
-        // Cookies are written lazily; this keeps the accepted terms and browser check for the next launch.
-        CookieManager.getInstance().flush()
+        if (!webDestroyed) {
+            web.onPause()
+            // Cookies are written lazily; this keeps the accepted terms and browser check for the next launch.
+            try {
+                CookieManager.getInstance().flush()
+            } catch (_: RuntimeException) {
+                // WebView package may be mid-update
+            }
+        }
         super.onPause()
     }
 
@@ -931,6 +999,10 @@ class MainActivity : Activity() {
         super.onResume()
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         resumed = true
+        if (webViewUnavailable) {
+            showWebViewUnavailableDialog()
+            return
+        }
         val req = requiredUpdate
         val currentVersion = currentVersionName()
         val installState = pendingInstallState
@@ -982,8 +1054,8 @@ class MainActivity : Activity() {
         updateDialog?.dismiss()
         updateDialog = null
         dismissPageDialog()
-        saver.abandon()
-        if (!webDestroyed) {
+        if (::saver.isInitialized) saver.abandon()
+        if (!webDestroyed && ::web.isInitialized) {
             webDestroyed = true
             web.stopLoading()
             web.removeJavascriptInterface("KaraSaver")
