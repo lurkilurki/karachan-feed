@@ -21,8 +21,11 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.JsResult
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -75,6 +78,8 @@ class MainActivity : Activity() {
     private var errorDialog: AlertDialog? = null
     private var updateDialog: AlertDialog? = null
     private var downloadDialog: AlertDialog? = null
+    private var pageDialog: AlertDialog? = null
+    private var activeJsResult: JsResult? = null
     private var pendingInstallApk: java.io.File? = null
     private var pendingInstallState = PendingInstallState.NONE
     private var requiredUpdate: AvailableUpdate? = null
@@ -190,6 +195,7 @@ class MainActivity : Activity() {
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     saver.cancelActive()
+                    dismissPageDialog()
                     webDestroyed = true
                     frame.removeView(view)
                     view.destroy()
@@ -211,6 +217,92 @@ class MainActivity : Activity() {
                         view.evaluateJavascript(feedScript, null)
                     }
                 }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?,
+                ): Boolean {
+                    filePathCallback?.onReceiveValue(null)
+                    if (isFinishing || isDestroyed) return true
+                    val targetUrl = WebViewHelpers.resolveBrowserUrl(webView?.url, lastMainFrameUrl, START)
+                    dismissPageDialog()
+                    pageDialog = AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Wybór pliku niedostępny")
+                        .setMessage("Aplikacja nie obsługuje wysyłania plików na zwykłej stronie. Możesz otworzyć tę stronę w zewnętrznej przeglądarce.")
+                        .setPositiveButton("Otwórz w przeglądarce") { _, _ ->
+                            pageDialog = null
+                            openExternalHttpUrl(targetUrl)
+                        }
+                        .setNegativeButton("Anuluj") { _, _ ->
+                            pageDialog = null
+                        }
+                        .setOnDismissListener { pageDialog = null }
+                        .show()
+                    return true
+                }
+
+                override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                    if (result == null) return false
+                    if (isFinishing || isDestroyed) {
+                        result.cancel()
+                        return true
+                    }
+                    dismissPageDialog()
+                    activeJsResult = result
+                    var handled = false
+                    fun finishResult(confirm: Boolean) {
+                        if (handled) return
+                        handled = true
+                        if (activeJsResult === result) activeJsResult = null
+                        if (confirm) result.confirm() else result.cancel()
+                    }
+                    pageDialog = AlertDialog.Builder(this@MainActivity)
+                        .setTitle(WebViewHelpers.dialogTitleForUrl(url))
+                        .setMessage(WebViewHelpers.sanitizeDialogMessage(message))
+                        .setPositiveButton("OK") { _, _ -> finishResult(confirm = true) }
+                        .setOnCancelListener { finishResult(confirm = false) }
+                        .setOnDismissListener {
+                            finishResult(confirm = false)
+                            pageDialog = null
+                        }
+                        .show()
+                    return true
+                }
+
+                override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                    if (result == null) return false
+                    if (isFinishing || isDestroyed) {
+                        result.cancel()
+                        return true
+                    }
+                    dismissPageDialog()
+                    activeJsResult = result
+                    var handled = false
+                    fun finishResult(confirm: Boolean) {
+                        if (handled) return
+                        handled = true
+                        if (activeJsResult === result) activeJsResult = null
+                        if (confirm) result.confirm() else result.cancel()
+                    }
+                    pageDialog = AlertDialog.Builder(this@MainActivity)
+                        .setTitle(WebViewHelpers.dialogTitleForUrl(url))
+                        .setMessage(WebViewHelpers.sanitizeDialogMessage(message))
+                        .setPositiveButton("OK") { _, _ -> finishResult(confirm = true) }
+                        .setNegativeButton("Anuluj") { _, _ -> finishResult(confirm = false) }
+                        .setOnCancelListener { finishResult(confirm = false) }
+                        .setOnDismissListener {
+                            finishResult(confirm = false)
+                            pageDialog = null
+                        }
+                        .show()
+                    return true
+                }
+            }
+            setDownloadListener { url, _, _, _, _ ->
+                if (isFinishing || isDestroyed) return@setDownloadListener
+                openExternalHttpUrl(url)
             }
         }
         frame = FrameLayout(this).apply {
@@ -408,8 +500,8 @@ class MainActivity : Activity() {
         updateDialog = builder.show()
     }
 
-    private fun openReleaseInBrowser(url: String): Boolean {
-        if (!UpdateChecker.isAllowedReleaseUrl(url)) return false
+    private fun openExternalHttpUrl(url: String): Boolean {
+        if (!WebViewHelpers.isExternalHttpUrl(url)) return false
         return try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
             true
@@ -417,6 +509,18 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Brak aplikacji do otwarcia linku", Toast.LENGTH_SHORT).show()
             false
         }
+    }
+
+    private fun dismissPageDialog() {
+        activeJsResult?.cancel()
+        activeJsResult = null
+        pageDialog?.dismiss()
+        pageDialog = null
+    }
+
+    private fun openReleaseInBrowser(url: String): Boolean {
+        if (!UpdateChecker.isAllowedReleaseUrl(url)) return false
+        return openExternalHttpUrl(url)
     }
 
     private fun startUpdateDownload(currentVersion: String, update: AvailableUpdate) {
@@ -877,6 +981,7 @@ class MainActivity : Activity() {
         errorDialog = null
         updateDialog?.dismiss()
         updateDialog = null
+        dismissPageDialog()
         saver.abandon()
         if (!webDestroyed) {
             webDestroyed = true
