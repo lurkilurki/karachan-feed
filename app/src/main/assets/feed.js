@@ -1299,7 +1299,14 @@
 
   function makeFeed(hooks = {}) {
     const el = make('div', { className: 'feed' });
-    const zoomResets = [];
+    const VIRTUAL_RADIUS = 12;
+    const slots = [];
+    const hydrated = new Set();
+    const makePlaceholder = () => {
+      const slot = make('article', { className: 'card card-slot' });
+      slot.dataset.virtual = '1';
+      return slot;
+    };
     const loadMedia = target => {
       const { src, thumb } = target.dataset;
       if (thumb && target.tagName === 'VIDEO') target.poster = thumb;
@@ -1445,7 +1452,7 @@
     };
     const onResize = () => updateCaptions();
     window.addEventListener('resize', onResize);
-    const resetZoom = () => zoomResets.forEach(fn => fn());
+    const resetZoom = () => hydrated.forEach(i => slots[i]?.zoomReset?.());
     const onVisReset = () => { if (document.hidden) resetZoom(); };
     document.addEventListener('visibilitychange', onVisReset);
 
@@ -1463,21 +1470,77 @@
       playVisible();
     }), { root: el, threshold: [0, 0.6] });
 
-    const add = posts => {
-      const items = posts.map(p => card(p, zoomResets));
-      for (const item of items) {
-        el.append(item);
-        item.querySelectorAll('.slide > img, .slide > video').forEach(m => near.observe(m));
-        item.querySelectorAll('.slide > video').forEach(v => visible.observe(v));
+    const dehydrate = i => {
+      const slot = slots[i];
+      if (!slot || !slot.hydrated) return;
+      slot.zoomReset?.();
+      slot.zoomReset = null;
+      slot.el.querySelectorAll('.slide > img, .slide > video').forEach(m => {
+        near.unobserve(m);
+        unloadMedia(m);
+      });
+      slot.el.querySelectorAll('.slide > video').forEach(v => {
+        visible.unobserve(v);
+        v.pause();
+        v.dataset.visible = '';
+        v.dataset.held = '';
+      });
+      const placeholder = makePlaceholder();
+      slot.el.replaceWith(placeholder);
+      slot.el = placeholder;
+      slot.hydrated = false;
+      hydrated.delete(i);
+    };
+    const hydrate = i => {
+      const slot = slots[i];
+      if (!slot || slot.hydrated) return null;
+      const resets = [];
+      const item = card(slot.post, resets);
+      slot.el.replaceWith(item);
+      slot.el = item;
+      slot.hydrated = true;
+      slot.zoomReset = resets[0] || null;
+      hydrated.add(i);
+      item.querySelectorAll('.slide > img, .slide > video').forEach(m => near.observe(m));
+      item.querySelectorAll('.slide > video').forEach(v => visible.observe(v));
+      return item;
+    };
+    const sync = () => {
+      if (!slots.length) return;
+      const h = cardHeight();
+      const center = h ? Math.max(0, Math.min(Math.round(el.scrollTop / h) || 0, slots.length - 1)) : 0;
+      const lo = Math.max(0, center - VIRTUAL_RADIUS);
+      const hi = Math.min(slots.length - 1, center + VIRTUAL_RADIUS);
+      for (const i of [...hydrated]) {
+        if (i < lo || i > hi) dehydrate(i);
       }
-      // Measure everything first, then change it, so the browser lays the page out once.
-      const cut = items.map(item => item.querySelector('.caption .text')).filter(text => text && text.scrollHeight > text.clientHeight + 2);
-      cut.forEach(text => { text.nextElementSibling.hidden = false; });
+      const fresh = [];
+      for (let i = lo; i <= hi; i++) {
+        const item = hydrate(i);
+        if (item) fresh.push(item);
+      }
+      if (fresh.length) {
+        // Measure everything first, then change it, so the browser lays the page out once.
+        const cut = fresh.map(item => item.querySelector('.caption .text')).filter(text => text && text.scrollHeight > text.clientHeight + 2);
+        cut.forEach(text => { text.nextElementSibling.hidden = false; });
+      }
+    };
+    el.addEventListener('scroll', sync, { passive: true });
+    const add = posts => {
+      for (const p of posts) {
+        const placeholder = makePlaceholder();
+        slots.push({ post: p, el: placeholder, hydrated: false, zoomReset: null });
+        el.append(placeholder);
+      }
+      sync();
     };
     const destroy = () => {
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisReset);
+      el.removeEventListener('scroll', sync);
       resetZoom();
+      hydrated.clear();
+      slots.length = 0;
       near.disconnect();
       visible.disconnect();
       clearTimeout(snapTimer);
@@ -1487,7 +1550,7 @@
       el.querySelectorAll('video').forEach(v => v.pause());
       el.querySelectorAll('.slide > img, .slide > video').forEach(unloadMedia); // pictures would go on downloading too
     };
-    return { el, add, destroy };
+    return { el, add, sync, destroy };
   }
 
   // ---------- Thread panel and full-screen thread media ----------
@@ -1726,8 +1789,9 @@
     if (fileIdx > 0) layer.dataset.aligning = '1';
     openLayer(layer);
     viewer.add(withMedia);
+    viewer.el.children[startIdx].scrollIntoView();
+    viewer.sync();
     const item = viewer.el.children[startIdx];
-    item.scrollIntoView();
     const media = item.querySelector('.media');
     let alignTries = 0;
     const alignSlide = () => {
@@ -2716,7 +2780,7 @@
       feed.add(posts);
       feed.el.append(status);
       shown.push(...posts);
-      if (waiting) feed.el.scrollTop = top;
+      if (waiting) { feed.el.scrollTop = top; feed.sync(); }
       if (!observerPaused) more.observe(status);
     }
 
@@ -2920,6 +2984,7 @@
     const safeIndex = Math.max(0, Math.min(saved.posts.slice(0, saved.index).filter(p => !isNsfwPost(p)).length, safePosts.length - 1));
     addPosts(safePosts);
     feed.el.scrollTop = safeIndex * feed.el.clientHeight;
+    feed.sync();
   }
 
   // ---------- Start ----------
