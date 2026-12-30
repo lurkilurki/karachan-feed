@@ -44,6 +44,10 @@ android {
             }
         }
     }
+    // Lint baseline: existing warnings are recorded in app/lint-baseline.xml so only new issues are reported.
+    lint {
+        baseline = file("lint-baseline.xml")
+    }
 }
 
 val releasePackagingTasks = setOf(
@@ -65,10 +69,6 @@ tasks.matching { it.name in releasePackagingTasks }.configureEach {
                     "For local or CI verification without a release key, pass -PallowDebugSignedRelease=true.",
             )
         }
-    }
-    // Lint baseline: existing warnings are recorded in app/lint-baseline.xml so only new issues are reported.
-    lint {
-        baseline = file("lint-baseline.xml")
     }
 }
 
