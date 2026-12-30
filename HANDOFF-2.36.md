@@ -21,11 +21,16 @@ Kopia: /workspace/karachan/HANDOFF-2.36.md
 - Mirek (433cb0a): wersja 2.36, versionCode 47.
 - Weryfikacja po scaleniu: testDebugUnitTest 24/24, lintDebug 0 błędów, node test/feed.test.mjs OK.
 
+## Scalone wieczorem (etap C)
+- Bartek (merge 2.36/bartek, 30.12 ~18:32): distributionSha256Sum dla Gradle 9.9.4, lint baseline (19 ostrzeżeń), CI wysyła tylko raporty testów i lintu (bez APK), brak drugiego przebiegu na tagach, persist-credentials: false, osobny krok assembleRelease -PallowDebugSignedRelease=true, scripts/verify-release.sh (apksigner + cert d820955a…b676 + pakiet + versionName vs tag), README z procesem wydania.
+- Sprawdzenia Bartka na 433cb0a: actionlint i shellcheck OK, 24/24 testy JVM, lint bez nowych problemów, assembleDebug OK, release bez klucza = błąd, feed test OK, verify-release.sh PASS dla oficjalnego APK 2.35 z tagiem v2.35.
+- Ryzyko: CI na GitHubie nie było uruchomione (brak pusha). Pełny zestaw na release/2.36 po scaleniu jeszcze do puszczenia przy wznowieniu.
+
 ## W toku
-- Bartek, etap C (BKQC-2), gałąź 2.36/bartek, już na bazie 433cb0a, jeszcze NIE scalona: distributionSha256Sum, lint baseline, upload raportów testów i lintu (bez APK), pominięcie runów dla tagów, scripts/verify-release.sh (apksigner + cert d820955a…b676 + versionName vs tag), README, CI z -PallowDebugSignedRelease=true. Czeka na raport końcowy Bartka i przegląd Mirka przed scaleniem.
+- Nic. Wszystkie gałęzie członków są czyste i scalone.
 
 ## Następne kroki
-1. Odebrać raport Bartka z BKQC-2, przejrzeć i scalić 2.36/bartek do release/2.36. Pełny zestaw: testDebugUnitTest lintDebug assembleDebug + feed test.
+1. Na release/2.36 puścić pełny zestaw (flock): testDebugUnitTest lintDebug assembleDebug + node test/feed.test.mjs.
 2. Etap B (Bartek): testy deep linków i mostków w MainActivity oraz regresje dla poprawek etapu A.
 3. Etap D: dostępność feed.js (role=dialog, fokus, aria-live, prefers-reduced-motion) – Seba; README – Bartek.
 4. Przegląd bezpieczeństwa zmian 2.36 (Kamil), m.in. globalny WebChromeClient (alerty strony także w trybie feedu) i DownloadListener.
