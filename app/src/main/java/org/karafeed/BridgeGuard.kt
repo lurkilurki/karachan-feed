@@ -48,6 +48,7 @@ internal class HostBridge(
     private val onSetTheme: (String) -> Unit,
     private val onCheckUpdates: () -> Unit,
     private val onOpenLinkSettings: () -> Unit,
+    private val onSetFeedActive: (Boolean) -> Unit = {},
 ) {
     private val tokenBytes = expectedToken.toByteArray(StandardCharsets.UTF_8)
     private val lastToast = AtomicLong(0L)
@@ -88,5 +89,10 @@ internal class HostBridge(
     fun openLinkSettings(token: String?) {
         if (!valid(token) || !allowRate(lastOpenLinkSettings, BridgeGuard.OPEN_LINK_SETTINGS_MIN_GAP_MS)) return
         onOpenLinkSettings()
+    }
+
+    fun setFeedActive(token: String?, active: Boolean) {
+        if (!valid(token)) return
+        onSetFeedActive(active)
     }
 }

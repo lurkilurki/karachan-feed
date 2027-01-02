@@ -73,7 +73,10 @@ class MainActivity : Activity() {
     private var updateDialog: AlertDialog? = null
     private var downloadDialog: AlertDialog? = null
     private var pageDialog: AlertDialog? = null
-    private var activeJsResult: JsResult? = null
+    private var activeJsResultCancel: (() -> Unit)? = null
+    private val feedActive = AtomicBoolean(true)
+    private val downloadPromptGate = DownloadPromptGate()
+    private val jsDialogPolicy = JsDialogPolicy()
     private var pendingInstallApk: java.io.File? = null
     private var pendingInstallState = PendingInstallState.NONE
     private var requiredUpdate: AvailableUpdate? = null
@@ -283,66 +286,35 @@ class MainActivity : Activity() {
                     return true
                 }
 
-                override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                    if (result == null) return false
-                    if (isFinishing || isDestroyed) {
-                        result.cancel()
-                        return true
-                    }
-                    dismissPageDialog()
-                    activeJsResult = result
-                    var handled = false
-                    fun finishResult(confirm: Boolean) {
-                        if (handled) return
-                        handled = true
-                        if (activeJsResult === result) activeJsResult = null
-                        if (confirm) result.confirm() else result.cancel()
-                    }
-                    pageDialog = AlertDialog.Builder(this@MainActivity)
-                        .setTitle(WebViewHelpers.dialogTitleForUrl(url))
-                        .setMessage(WebViewHelpers.sanitizeDialogMessage(message))
-                        .setPositiveButton("OK") { _, _ -> finishResult(confirm = true) }
-                        .setOnCancelListener { finishResult(confirm = false) }
-                        .setOnDismissListener {
-                            finishResult(confirm = false)
-                            pageDialog = null
-                        }
-                        .show()
-                    return true
-                }
+                override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean =
+                    handleJsDialog(isConfirm = false, url = url, message = message, result = result)
 
-                override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                    if (result == null) return false
-                    if (isFinishing || isDestroyed) {
-                        result.cancel()
-                        return true
-                    }
-                    dismissPageDialog()
-                    activeJsResult = result
-                    var handled = false
-                    fun finishResult(confirm: Boolean) {
-                        if (handled) return
-                        handled = true
-                        if (activeJsResult === result) activeJsResult = null
-                        if (confirm) result.confirm() else result.cancel()
-                    }
-                    pageDialog = AlertDialog.Builder(this@MainActivity)
-                        .setTitle(WebViewHelpers.dialogTitleForUrl(url))
-                        .setMessage(WebViewHelpers.sanitizeDialogMessage(message))
-                        .setPositiveButton("OK") { _, _ -> finishResult(confirm = true) }
-                        .setNegativeButton("Anuluj") { _, _ -> finishResult(confirm = false) }
-                        .setOnCancelListener { finishResult(confirm = false) }
-                        .setOnDismissListener {
-                            finishResult(confirm = false)
-                            pageDialog = null
-                        }
-                        .show()
-                    return true
-                }
+                override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean =
+                    handleJsDialog(isConfirm = true, url = url, message = message, result = result)
             }
             setDownloadListener { url, _, _, _, _ ->
                 if (isFinishing || isDestroyed) return@setDownloadListener
-                openExternalHttpUrl(url)
+                val targetUrl = downloadPromptGate.evaluate(
+                    feedActive = feedActive.get(),
+                    url = url,
+                    dialogShowing = pageDialog?.isShowing == true,
+                    nowMs = SystemClock.uptimeMillis(),
+                ) ?: return@setDownloadListener
+                pageDialog = AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Otworzyć pobieranie w przeglądarce?")
+                    .setMessage(
+                        "Strona chce pobrać plik z adresu:\n\n" +
+                            WebViewHelpers.formatUrlForDisplay(targetUrl),
+                    )
+                    .setPositiveButton("Otwórz w przeglądarce") { _, _ ->
+                        pageDialog = null
+                        openExternalHttpUrl(targetUrl)
+                    }
+                    .setNegativeButton("Anuluj") { _, _ ->
+                        pageDialog = null
+                    }
+                    .setOnDismissListener { pageDialog = null }
+                    .show()
             }
         }
         frame.addView(web, FrameLayout.LayoutParams(
@@ -538,9 +510,57 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun handleJsDialog(isConfirm: Boolean, url: String?, message: String?, result: JsResult?): Boolean {
+        if (result == null) return false
+        if (isFinishing || isDestroyed) {
+            result.cancel()
+            return true
+        }
+        val decision = jsDialogPolicy.evaluate(
+            feedActive = feedActive.get(),
+            url = url,
+            dialogShowing = pageDialog?.isShowing == true,
+            nowMs = SystemClock.uptimeMillis(),
+        )
+        if (decision == JsDialogDecision.SUPPRESS) {
+            if (isConfirm) result.cancel() else result.confirm()
+            return true
+        }
+        var handled = false
+        var cancelCallback: (() -> Unit)? = null
+        fun finishResult(confirm: Boolean) {
+            if (handled) return
+            handled = true
+            if (activeJsResultCancel === cancelCallback) activeJsResultCancel = null
+            if (confirm) result.confirm() else result.cancel()
+        }
+        cancelCallback = { finishResult(confirm = false) }
+        activeJsResultCancel = cancelCallback
+        val builder = AlertDialog.Builder(this@MainActivity)
+            .setTitle(WebViewHelpers.dialogTitleForUrl(url))
+            .setMessage(WebViewHelpers.sanitizeDialogMessage(message))
+            .setPositiveButton("OK") { _, _ -> finishResult(confirm = true) }
+            .setOnCancelListener { finishResult(confirm = !isConfirm) }
+            .setOnDismissListener {
+                finishResult(confirm = !isConfirm)
+                pageDialog = null
+            }
+        if (isConfirm) {
+            builder.setNegativeButton("Anuluj") { _, _ -> finishResult(confirm = false) }
+        }
+        if (decision == JsDialogDecision.SHOW_WITH_SUPPRESS_OPTION) {
+            builder.setNeutralButton("Nie pokazuj więcej") { _, _ ->
+                jsDialogPolicy.suppressForSession()
+                finishResult(confirm = !isConfirm)
+            }
+        }
+        pageDialog = builder.show()
+        return true
+    }
+
     private fun dismissPageDialog() {
-        activeJsResult?.cancel()
-        activeJsResult = null
+        activeJsResultCancel?.invoke()
+        activeJsResultCancel = null
         pageDialog?.dismiss()
         pageDialog = null
     }
@@ -956,6 +976,7 @@ class MainActivity : Activity() {
                     }
                 }
             },
+            onSetFeedActive = { active -> feedActive.set(active) },
         )
 
         @JavascriptInterface
@@ -976,6 +997,9 @@ class MainActivity : Activity() {
         /** Android 12+ sends site links to the browser until the user allows them here; only the site's owner could verify them. */
         @JavascriptInterface
         fun openLinkSettings(token: String?) = bridge.openLinkSettings(token)
+
+        @JavascriptInterface
+        fun setFeedActive(token: String?, active: Boolean) = bridge.setFeedActive(token, active)
     }
 
     override fun onPause() {

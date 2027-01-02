@@ -269,4 +269,31 @@ class JsBridgeTest {
         // Unknown kind/extension
         assertNull(MediaSaver.detectMime("text", png, png.size, "svg"))
     }
+
+    @Test
+    fun hostBridge_setFeedActiveRequiresValidTokenAndPropagatesTransitions() {
+        val states = mutableListOf<Boolean>()
+        val bridge = HostBridge(
+            expectedToken = "secret-token",
+            nowMs = { 1000L },
+            isSystemDarkProvider = { false },
+            onHaptic = {},
+            onToast = {},
+            onSetTheme = {},
+            onCheckUpdates = {},
+            onOpenLinkSettings = {},
+            onSetFeedActive = { states.add(it) },
+        )
+
+        bridge.setFeedActive(null, false)
+        bridge.setFeedActive("", false)
+        bridge.setFeedActive("wrong-token", false)
+        assertEquals(emptyList<Boolean>(), states)
+
+        // Rapid true -> false transitions (e.g. document_start followed immediately by isChallenge) must not be rate-dropped.
+        bridge.setFeedActive("secret-token", true)
+        bridge.setFeedActive("secret-token", false)
+        bridge.setFeedActive("secret-token", true)
+        assertEquals(listOf(true, false, true), states)
+    }
 }

@@ -148,7 +148,7 @@ internal object WebViewHelpers {
                 val scheme = uri.scheme?.lowercase(Locale.ROOT)
                 val host = uri.host?.lowercase(Locale.ROOT)
                 if ((scheme == "http" || scheme == "https") && uri.rawUserInfo == null && !host.isNullOrBlank()) {
-                    return host.take(64)
+                    return "Komunikat strony: ${host.take(64)}"
                 }
             } catch (_: Exception) {
                 // fall through to generic title
@@ -161,5 +161,90 @@ internal object WebViewHelpers {
         if (message.isNullOrBlank()) return ""
         val normalized = message.replace("\r\n", "\n").replace("\r", "\n").trim()
         return if (normalized.length <= maxLength) normalized else normalized.take(maxLength) + "…"
+    }
+}
+
+internal class DownloadPromptGate(
+    private val cooldownMs: Long = DEFAULT_COOLDOWN_MS,
+) {
+    private var lastPromptAtMs: Long = Long.MIN_VALUE
+
+    /**
+     * Returns a normalized site HTTPS URL when a confirmation dialog should be shown,
+     * or null when the download must be ignored (feed mode, non-site URL, active dialog, or cooldown).
+     */
+    fun evaluate(
+        feedActive: Boolean,
+        url: String?,
+        dialogShowing: Boolean,
+        nowMs: Long,
+    ): String? {
+        if (feedActive || dialogShowing) return null
+        val normalized = WebViewHelpers.normalizeExternalHttpsUrl(url) ?: return null
+        if (!DeepLinkPolicy.isSite(normalized)) return null
+        if (lastPromptAtMs != Long.MIN_VALUE && nowMs >= lastPromptAtMs && nowMs - lastPromptAtMs < cooldownMs) {
+            return null
+        }
+        lastPromptAtMs = nowMs
+        return normalized
+    }
+
+    companion object {
+        const val DEFAULT_COOLDOWN_MS = 3_000L
+    }
+}
+
+internal enum class JsDialogDecision {
+    SHOW,
+    SHOW_WITH_SUPPRESS_OPTION,
+    SUPPRESS,
+}
+
+internal class JsDialogPolicy(
+    private val windowMs: Long = DEFAULT_WINDOW_MS,
+    private val maxDialogsPerWindow: Int = DEFAULT_MAX_DIALOGS_PER_WINDOW,
+    private val suppressOptionAt: Int = DEFAULT_SUPPRESS_OPTION_AT,
+) {
+    private val recentTimestamps = ArrayDeque<Long>()
+    private var shownCount: Int = 0
+    private var suppressedForSession: Boolean = false
+
+    fun evaluate(
+        feedActive: Boolean,
+        url: String?,
+        dialogShowing: Boolean,
+        nowMs: Long,
+    ): JsDialogDecision {
+        if (feedActive || suppressedForSession || dialogShowing) return JsDialogDecision.SUPPRESS
+        val normalized = WebViewHelpers.normalizeExternalHttpsUrl(url) ?: return JsDialogDecision.SUPPRESS
+        if (!DeepLinkPolicy.isSite(normalized)) return JsDialogDecision.SUPPRESS
+        while (recentTimestamps.isNotEmpty()) {
+            val age = nowMs - recentTimestamps.first()
+            if (age < 0 || age > windowMs) {
+                recentTimestamps.removeFirst()
+            } else {
+                break
+            }
+        }
+        if (recentTimestamps.size >= maxDialogsPerWindow) return JsDialogDecision.SUPPRESS
+        recentTimestamps.addLast(nowMs)
+        shownCount++
+        return if (shownCount >= suppressOptionAt) {
+            JsDialogDecision.SHOW_WITH_SUPPRESS_OPTION
+        } else {
+            JsDialogDecision.SHOW
+        }
+    }
+
+    fun suppressForSession() {
+        suppressedForSession = true
+    }
+
+    fun isSuppressedForSession(): Boolean = suppressedForSession
+
+    companion object {
+        const val DEFAULT_WINDOW_MS = 10_000L
+        const val DEFAULT_MAX_DIALOGS_PER_WINDOW = 5
+        const val DEFAULT_SUPPRESS_OPTION_AT = 3
     }
 }

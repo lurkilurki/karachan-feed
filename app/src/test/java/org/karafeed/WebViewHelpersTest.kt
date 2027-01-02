@@ -79,11 +79,91 @@ class WebViewHelpersTest {
     }
 
     @Test
-    fun dialogTitleForUrlExtractsHostOrFallsBack() {
-        assertEquals("karachan.org", WebViewHelpers.dialogTitleForUrl("https://Karachan.org/b/"))
+    fun dialogTitleForUrlPrefixesHostOrFallsBack() {
+        assertEquals("Komunikat strony: karachan.org", WebViewHelpers.dialogTitleForUrl("https://Karachan.org/b/"))
+        assertEquals("Komunikat strony", WebViewHelpers.dialogTitleForUrl("https://karachan.org@evil.example/b/"))
         assertEquals("Komunikat strony", WebViewHelpers.dialogTitleForUrl("about:blank"))
         assertEquals("Komunikat strony", WebViewHelpers.dialogTitleForUrl(null))
         assertEquals("Komunikat strony", WebViewHelpers.dialogTitleForUrl("javascript:alert(1)"))
+    }
+
+    @Test
+    fun downloadPromptGateIgnoresFeedModeAndForeignUrls() {
+        val gate = DownloadPromptGate(cooldownMs = 3_000L)
+        // Feed mode always ignores downloads
+        assertNull(gate.evaluate(feedActive = true, url = "https://karachan.org/b/src/1.jpg", dialogShowing = false, nowMs = 1_000L))
+        // Foreign host, http, userInfo, non-https rejected in plain-site mode
+        assertNull(gate.evaluate(feedActive = false, url = "https://evil.example/app.apk", dialogShowing = false, nowMs = 1_000L))
+        assertNull(gate.evaluate(feedActive = false, url = "http://karachan.org/b/src/1.jpg", dialogShowing = false, nowMs = 1_000L))
+        assertNull(gate.evaluate(feedActive = false, url = "https://karachan.org@evil.example/a.apk", dialogShowing = false, nowMs = 1_000L))
+        // Valid site URL in plain-site mode succeeds and returns normalized URL
+        assertEquals(
+            "https://karachan.org/b/src/1.jpg",
+            gate.evaluate(feedActive = false, url = "  HTTPS://Karachan.org:443/b/src/1.jpg ", dialogShowing = false, nowMs = 1_000L),
+        )
+    }
+
+    @Test
+    fun downloadPromptGateEnforcesSingleDialogAndCooldown() {
+        val gate = DownloadPromptGate(cooldownMs = 3_000L)
+        // Blocked when another dialog is already showing (does not start cooldown)
+        assertNull(gate.evaluate(feedActive = false, url = "https://karachan.org/b/src/1.jpg", dialogShowing = true, nowMs = 1_000L))
+        // First prompt allowed
+        assertEquals(
+            "https://karachan.org/b/src/1.jpg",
+            gate.evaluate(feedActive = false, url = "https://karachan.org/b/src/1.jpg", dialogShowing = false, nowMs = 1_000L),
+        )
+        // Blocked during cooldown
+        assertNull(gate.evaluate(feedActive = false, url = "https://karachan.org/b/src/2.jpg", dialogShowing = false, nowMs = 2_500L))
+        assertNull(gate.evaluate(feedActive = false, url = "https://karachan.org/b/src/2.jpg", dialogShowing = false, nowMs = 3_999L))
+        // Allowed once cooldown elapses
+        assertEquals(
+            "https://karachan.org/b/src/2.jpg",
+            gate.evaluate(feedActive = false, url = "https://karachan.org/b/src/2.jpg", dialogShowing = false, nowMs = 4_000L),
+        )
+    }
+
+    @Test
+    fun jsDialogPolicySuppressesInFeedModeAndForeignOrigins() {
+        val policy = JsDialogPolicy()
+        assertEquals(
+            JsDialogDecision.SUPPRESS,
+            policy.evaluate(feedActive = true, url = "https://karachan.org/b/", dialogShowing = false, nowMs = 1_000L),
+        )
+        assertEquals(
+            JsDialogDecision.SUPPRESS,
+            policy.evaluate(feedActive = false, url = "https://evil.example/", dialogShowing = false, nowMs = 1_000L),
+        )
+        assertEquals(
+            JsDialogDecision.SUPPRESS,
+            policy.evaluate(feedActive = false, url = "http://karachan.org/b/", dialogShowing = false, nowMs = 1_000L),
+        )
+        assertEquals(
+            JsDialogDecision.SUPPRESS,
+            policy.evaluate(feedActive = false, url = "https://karachan.org/b/", dialogShowing = true, nowMs = 1_000L),
+        )
+    }
+
+    @Test
+    fun jsDialogPolicyRateLimitsOffersSuppressOptionAndRemembersSessionMute() {
+        val policy = JsDialogPolicy(windowMs = 10_000L, maxDialogsPerWindow = 5, suppressOptionAt = 3)
+        val site = "https://karachan.org/b/"
+
+        assertEquals(JsDialogDecision.SHOW, policy.evaluate(false, site, false, 1_000L))
+        assertEquals(JsDialogDecision.SHOW, policy.evaluate(false, site, false, 1_100L))
+        assertEquals(JsDialogDecision.SHOW_WITH_SUPPRESS_OPTION, policy.evaluate(false, site, false, 1_200L))
+        assertEquals(JsDialogDecision.SHOW_WITH_SUPPRESS_OPTION, policy.evaluate(false, site, false, 1_300L))
+        assertEquals(JsDialogDecision.SHOW_WITH_SUPPRESS_OPTION, policy.evaluate(false, site, false, 1_400L))
+        // 6th dialog within 10s window is rate-limited
+        assertEquals(JsDialogDecision.SUPPRESS, policy.evaluate(false, site, false, 1_500L))
+        // After window expires, dialogs can show again (still offering suppress option)
+        assertEquals(JsDialogDecision.SHOW_WITH_SUPPRESS_OPTION, policy.evaluate(false, site, false, 12_000L))
+
+        // Session-wide suppression permanently mutes further dialogs
+        assertFalse(policy.isSuppressedForSession())
+        policy.suppressForSession()
+        assertTrue(policy.isSuppressedForSession())
+        assertEquals(JsDialogDecision.SUPPRESS, policy.evaluate(false, site, false, 30_000L))
     }
 
     @Test

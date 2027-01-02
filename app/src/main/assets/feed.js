@@ -23,11 +23,17 @@
     setTheme: hostBridge.setTheme.bind(hostBridge),
     checkUpdates: typeof hostBridge.checkUpdates === 'function' ? hostBridge.checkUpdates.bind(hostBridge) : null,
     isSystemDark: typeof hostBridge.isSystemDark === 'function' ? hostBridge.isSystemDark.bind(hostBridge) : null,
+    setFeedActive: typeof hostBridge.setFeedActive === 'function' ? hostBridge.setFeedActive.bind(hostBridge) : null,
   };
 
   const SAVE_TOKEN = '@SAVE_TOKEN@';
   // Same rule as saving: the token is only real when MainActivity injected this script at document start.
   const hostReady = Boolean(_host && SAVE_TOKEN && SAVE_TOKEN.indexOf('@') === -1);
+  const notifyFeedActive = active => {
+    if (hostReady && _host.setFeedActive) {
+      try { _host.setFeedActive(SAVE_TOKEN, Boolean(active)); } catch { /* older host */ }
+    }
+  };
   const EXPECTED_ORIGINS = '@ORIGINS@';
   // Enforce the expected origins when injected by MainActivity.kt (unreplaced in local tests).
   if (EXPECTED_ORIGINS !== '@' + 'ORIGINS' + '@' && !EXPECTED_ORIGINS.split(' ').includes(location.origin)) return;
@@ -123,6 +129,7 @@
   // One-shot escape hatch when the user tapped "Pokaż zwykłą stronę" after the feed had cleared document.body.
   if (getSession('karaSkipFeed') === '1') {
     removeSession('karaSkipFeed');
+    notifyFeedActive(false);
     globalThis[Symbol.for('karaFeedActive')] = true;
     return;
   }
@@ -154,8 +161,10 @@
   const deepHash = (location.hash.match(/^#p(\d+)$/) || [])[1] || '';
   // Launcher always opens /s/, which is only the bootstrap page. Any other board URL is an explicit open.
   const openedBoard = deepThreadMatch || !isIndexDoc || (pathBoard && pathBoard !== 's') ? pathBoard : '';
-  if (!pathBoard || globalThis[GUARD] || window.__karaFeed) return;
+  if (!pathBoard) { notifyFeedActive(false); return; }
+  if (globalThis[GUARD] || window.__karaFeed) return;
   globalThis[GUARD] = true;
+  notifyFeedActive(true);
   try {
     Object.defineProperty(window, '__karaFeed', { value: true, writable: false, configurable: false });
   } catch {
@@ -3135,6 +3144,7 @@
           location.replace(base);
         };
         const showPlainSite = () => {
+          notifyFeedActive(false);
           if (document.body?.childNodes.length) { host.remove(); return; }
           setSession('karaSkipFeed', '1');
           location.reload();
@@ -3293,7 +3303,7 @@
   const isChallenge = () => Boolean(window._cf_chl_opt || document.querySelector('#challenge-form, #cf-challenge-running'));
 
   async function start() {
-    if (isChallenge()) { host.remove(); return; } // Cloudflare's check must stay visible and usable
+    if (isChallenge()) { notifyFeedActive(false); host.remove(); return; } // Cloudflare's check must stay visible and usable
     const open = () => {
       const saved = savedPlace();
       history.replaceState({ layer: 0 }, ''); // a reload may have kept the state of a layer that no longer exists
@@ -3324,7 +3334,7 @@
         }
         replace(root, message(`Strona odmawia wydania plików.\n\n${problem}`,
           button('Spróbuj ponownie', () => location.reload(), 'primary'),
-          button('Pokaż zwykłą stronę', () => host.remove()),
+          button('Pokaż zwykłą stronę', () => { notifyFeedActive(false); host.remove(); }),
           button('Pokaż feed mimo to', open)));
         return;
       }
@@ -3356,7 +3366,7 @@
       return replace(root, message(
         `Nie udało się wczytać regulaminu karachan.org${code >= 400 ? ` (HTTP ${code})` : ''}.`,
         button('Spróbuj ponownie', () => location.reload(), 'primary'),
-        button('Pokaż zwykłą stronę', () => host.remove())));
+        button('Pokaż zwykłą stronę', () => { notifyFeedActive(false); host.remove(); })));
     }
     return begin();
   }
