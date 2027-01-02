@@ -29,21 +29,22 @@ Aplikacja startuje od `/s/`. Nowa sesja otwiera losowy feed (`Losowe`); powrót 
 - Odświeżanie przez pociągnięcie w dół z pierwszego posta.
 - Lista działów z wyszukiwarką oraz zrównoważony tryb **Losowe** (tasowanie bez zwracania po działach i stronach, z ochroną przed powtórkami i deduplikacją URL mediów).
 - Panel wątku (otwierany ikoną lub przytrzymaniem posta) z nawigacją po cytowaniach, sortowaniem `Najstarsze` / `Najnowsze` i pełnoekranową przeglądarką mediów.
-- Ulubione (`♡`, do 100 wpisów lokalnie) — dodawane i usuwane dwukrotnym dotknięciem posta (z dyskretnym sercem i poświatą krawędzi) albo usuwane bezpośrednio z listy po przytrzymaniu karty.
-- Zapisywanie pozycji czytania (wraz ze stanem otwartego wątku) i ograniczony cache offline feedu (do 20 postów).
-- Opcjonalne ukrywanie wcześniej obejrzanych wątków (do 5 000 kluczy `board:id` zapisywanych na bieżąco w tle — z możliwością wyczyszczenia w **Ustawienia → Wyczyść historię obejrzanych**) oraz osobna, rotująca ochrona przed powtórkami (do 1 200 kluczy) w `Losowe` (resetowana przez **Losuj od nowa**, gdy zabraknie nowych postów, albo przez wyczyszczenie historii).
+- Ulubione (`♡`, do 100 wpisów lokalnie) — dodawane i usuwane dwukrotnym dotknięciem posta (z dyskretnym sercem, poświatą krawędzi i stałym znacznikiem `♥` na karcie we wszystkich motywach) albo usuwane bezpośrednio z listy po przytrzymaniu karty.
+- Zapisywanie pozycji czytania (wraz ze stanem otwartego wątku) wygasające po 12 godzinach, z limitem rozmiaru zapisu (okno do 50 postów wstecz i 80 naprzód, maks. 512 KB, ze schodkowym zmniejszaniem przy braku miejsca bez kasowania zapisanej pozycji) oraz cache offline feedu (do 20 postów, z fallbackiem do zapisanej pozycji, również ograniczonym do 20 postów i 12 godzin).
+- Opcjonalne ukrywanie wcześniej obejrzanych wątków (do 5 000 kluczy `board:id` zapisywanych na bieżąco w tle oraz przed otwarciem wątku lub panelu — z możliwością wyczyszczenia po potwierdzeniu w **Ustawienia → Wyczyść historię obejrzanych**) oraz osobna, rotująca ochrona przed powtórkami (do 1 200 kluczy) w `Losowe` (resetowana przez **Losuj od nowa**, gdy zabraknie nowych postów, albo przez wyczyszczenie historii).
 - Menu **Ustawienia** (ikona `⚙`): 4-pozycyjny filtr (`Wszystko` / `Obrazki` / `Wideo` / `Tekst`), 3-pozycyjny **Filtr NSFW** (`Brak` / `Ukryj` / `Maks`) oraz przełączniki `Ukryj obejrzane` (domyślnie włączony; ukrywa też wątki z nowymi odpowiedziami), `Dział /g/ (Gay Bar)` i `Rozmywaj multimedia`. Przy pierwszym uruchomieniu po aktualizacji aplikacja zadaje jednorazowe pytania (najpierw o widoczność działu `/g/` — Gay Bar, potem o tryb NSFW, co pozwala np. oglądać `/s/` bez `/g/`); do czasu odpowiedzi treści NSFW są ukryte. Wszystko działa w feedach, `Losowe`, `/*/`, panelu wątku, przeglądarce mediów, ulubionych i cache offline (cache offline ignoruje `Ukryj obejrzane`). Filtr nie skanuje pikseli nieoznaczonych plików.
 
 ### Multimedia
-- Feed obrazków i wideo z poziomymi karuzelami dla postów z wieloma plikami.
-- Leniwe ładowanie i zwalnianie mediów, żeby długie sesje pozostawały lekkie.
+- Feed obrazków i wideo z poziomymi karuzelami dla postów z wieloma plikami, ładującymi tylko bieżący slajd i jego bezpośrednich sąsiadów.
+- Wirtualizacja kart w DOM (w drzewie utrzymywane jest okno do ok. 25 pełnych kart wokół bieżącej pozycji, a pozostałe to lekkie placeholdery przy zachowaniu lekkich obiektów postów w JS) oraz leniwe ładowanie i zwalnianie mediów, żeby długie sesje pozostawały lekkie.
 - Powiększanie obrazków i wideo dwoma palcami.
 - Wbudowane odtwarzanie wideo, przewijanie (scrubbing) oraz prędkości 1×, 1.5× i 2×; dłuższe przytrzymanie prawej połowy ekranu przyspiesza odtwarzany film do co najmniej 1.75× do puszczenia palca.
 - Zapisywanie jednego lub wszystkich plików z posta do galerii Androida, z postępem i wykrywaniem duplikatów (w obrębie plików zapisanych przez bieżącą instalację — scoped storage).
 
 ### Zachowanie aplikacji
 - Motyw `Roach` w wersji jasnej i ciemnej (domyślnie `Auto` zgodnie z ustawieniem systemowym telefonu) oraz dodatkowy motyw `Stars`, do wyboru w **Ustawienia → Motyw**; pionowa orientacja i integracja z przyciskiem Wstecz w Androidzie.
-- Obsługa akceptacji regulaminu i odzyskiwania po wygaśnięciu sprawdzania przeglądarki / anti-bot.
+- Obsługa akceptacji regulaminu i odzyskiwania po wygaśnięciu sprawdzania przeglądarki / anti-bot oraz uproszczony tryb „zwykła strona” z obsługą podstawowych dialogów strony (`alert`/`confirm`), przekazywaniem pobierania poza aplikację i dialogiem z opcją **Otwórz w przeglądarce** przy próbie wyboru pliku do wysłania.
+- Dostępność (a11y): warstwy i panele z `role="dialog"`, `aria-modal="true"`, etykietami, przenoszeniem, pułapką i powrotem fokusu, wspólny obszar `aria-live="polite"` dla komunikatów i stanów ładowania oraz wsparcie dla `prefers-reduced-motion`.
 - Zewnętrzne nawigacje w głównej ramce otwierają się poza aplikacją; UI feedu jest wstrzykiwane wyłącznie na obsługiwanych originach HTTPS Karachana.
 - Dostęp WebView do plików/content URI i mixed content są wyłączone, Safe Browsing jest włączony, a wywołania mostków natywnych wymagają tokena generowanego przy każdym uruchomieniu.
 
