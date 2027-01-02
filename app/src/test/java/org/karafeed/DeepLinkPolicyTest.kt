@@ -360,4 +360,37 @@ class DeepLinkPolicyTest {
         assertFalse(blocked.shouldRecreateNow)
         assertTrue(blocked.shouldSyncPageWithUpdate)
     }
+
+    @Test
+    fun resolveInitialHeldUrl_rejectsNonSiteSavedHeldUrl() {
+        val launchLink = "https://karachan.org/b/res/1.html"
+        val badSavedUrls = listOf(
+            "https://evil.example/b/",
+            "http://karachan.org/b/",
+            "https://karachan.org@evil.example/b/",
+            "https://karachan.org:8443/b/",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "",
+        )
+        for (bad in badSavedUrls) {
+            assertEquals(
+                "Expected START_URL for invalid savedHeldUrl: $bad",
+                DeepLinkPolicy.START_URL,
+                DeepLinkPolicy.resolveInitialHeldUrl(
+                    hasSavedInstanceState = true,
+                    savedHeldUrl = bad,
+                    launchUrl = { launchLink },
+                ),
+            )
+        }
+        assertEquals(
+            "https://www.karachan.org/b/res/9.html",
+            DeepLinkPolicy.resolveInitialHeldUrl(
+                hasSavedInstanceState = true,
+                savedHeldUrl = "https://www.karachan.org/b/res/9.html",
+                launchUrl = { launchLink },
+            ),
+        )
+    }
 }

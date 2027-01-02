@@ -56,7 +56,10 @@ internal object DeepLinkPolicy {
         hasSavedInstanceState: Boolean,
         savedHeldUrl: String?,
         launchUrl: () -> String,
-    ): String = if (!hasSavedInstanceState) launchUrl() else savedHeldUrl ?: START_URL
+    ): String {
+        if (!hasSavedInstanceState) return launchUrl()
+        return if (isSite(savedHeldUrl)) savedHeldUrl!! else START_URL
+    }
 
     fun evaluateNewIntent(
         isActionView: Boolean,
