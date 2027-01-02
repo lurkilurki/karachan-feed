@@ -643,6 +643,10 @@
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .layer:focus { outline: none; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    @media (prefers-reduced-motion: reduce) {
+      .shade, .sheet, .heart-burst, .heart-burst.off, .edge-glow, .edge-glow.off { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+      .fav-card, .seg-thumb, .seg button, .switch, .switch::after { transition-duration: 0.01ms !important; }
+    }
   `);
   root.adoptedStyleSheets = [css];
   const syncBlur = () => {
@@ -1369,11 +1373,17 @@
       cancelAnimationFrame(glideFrame);
       glideFrame = 0;
     };
+    const prefersReducedMotion = () => Boolean(matchMedia?.('(prefers-reduced-motion: reduce)').matches);
     const glide = index => {
       stopGlide();
+      glideTo = index;
+      if (prefersReducedMotion()) {
+        el.style.scrollSnapType = '';
+        el.scrollTop = index * cardHeight();
+        return;
+      }
       const from = el.scrollTop;
       const started = performance.now();
-      glideTo = index;
       el.style.scrollSnapType = 'none';
       const step = now => {
         const part = Math.min(1, Math.max(0, now - started) / GLIDE_MS);
