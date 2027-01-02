@@ -45,7 +45,6 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 private const val START = DeepLinkPolicy.START_URL
 private const val HELD_URL = "heldUrl"
@@ -53,7 +52,6 @@ private val SITE_ORIGINS = DeepLinkPolicy.SITE_ORIGINS
 private const val CRASH_WINDOW_MS = 60_000L
 private const val MAX_CRASH_RECREATES = 3
 private const val OFFICIAL_CERT_SHA256 = "d820955a1844683932131207f7dc13e6d1fd2764a9dfe55bee9d81d42546b676"
-private val WHITESPACE = Regex("\\s+")
 
 private enum class PendingInstallState {
     NONE,
@@ -919,93 +917,72 @@ class MainActivity : Activity() {
 
     /** Page-driven vibration, confirmation, theme, updates, and link settings. Same token rule as MediaSaver. */
     inner class Host {
-        private val tokenBytes = saveToken.toByteArray(Charsets.UTF_8)
-        private val lastToast = AtomicLong(0L)
-        private val lastHaptic = AtomicLong(0L)
-        private val lastSetTheme = AtomicLong(0L)
-        private val lastCheckUpdates = AtomicLong(0L)
-        private val lastOpenLinkSettings = AtomicLong(0L)
-
-        private fun valid(token: String?): Boolean {
-            if (token.isNullOrEmpty()) return false
-            return MessageDigest.isEqual(tokenBytes, token.toByteArray(Charsets.UTF_8))
-        }
-
-        private fun allowRate(last: AtomicLong, minGapMs: Long): Boolean {
-            val now = SystemClock.uptimeMillis()
-            while (true) {
-                val prev = last.get()
-                if (prev != 0L && now - prev < minGapMs) return false
-                if (last.compareAndSet(prev, now)) return true
-            }
-        }
-
-        @JavascriptInterface
-        fun haptic(token: String?) {
-            if (!valid(token) || !allowRate(lastHaptic, 50L)) return
-            runOnUiThread {
-                if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
-                web.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-            }
-        }
-
-        @JavascriptInterface
-        fun toast(token: String?, message: String?) {
-            if (!valid(token) || message == null) return
-            val clean = message.replace(WHITESPACE, " ").trim().take(80)
-            if (clean.isEmpty() || !allowRate(lastToast, 400L)) return
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    Toast.makeText(this@MainActivity, clean, Toast.LENGTH_SHORT).show()
+        private val bridge = HostBridge(
+            expectedToken = saveToken,
+            nowMs = { SystemClock.uptimeMillis() },
+            isSystemDarkProvider = { this@MainActivity.isSystemDark() },
+            onHaptic = {
+                runOnUiThread {
+                    if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
+                    web.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 }
-            }
-        }
+            },
+            onToast = { clean ->
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this@MainActivity, clean, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onSetTheme = { clean ->
+                runOnUiThread {
+                    if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
+                    val prev = prefs.getString("theme", "auto")
+                    if (prev == clean) return@runOnUiThread
+                    prefs.edit().putString("theme", clean).apply()
+                    colorBars()
+                }
+            },
+            onCheckUpdates = {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) checkForUpdates(manual = true)
+                }
+            },
+            onOpenLinkSettings = {
+                val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
+                } else {
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    try {
+                        startActivity(Intent(action, Uri.parse("package:$packageName")))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(this@MainActivity, "Brak tego ekranu w ustawieniach telefonu", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
 
         @JavascriptInterface
-        fun setTheme(token: String?, name: String?) {
-            if (!valid(token) || !allowRate(lastSetTheme, 200L)) return
-            val clean = when (name) {
-                "auto", "roach", "roach-dark", "stars" -> name
-                else -> "auto"
-            }
-            runOnUiThread {
-                if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
-                val prev = prefs.getString("theme", "auto")
-                if (prev == clean) return@runOnUiThread
-                prefs.edit().putString("theme", clean).apply()
-                colorBars()
-            }
-        }
+        fun haptic(token: String?) = bridge.haptic(token)
 
         @JavascriptInterface
-        fun isSystemDark(token: String?): Boolean = valid(token) && this@MainActivity.isSystemDark()
+        fun toast(token: String?, message: String?) = bridge.toast(token, message)
 
         @JavascriptInterface
-        fun checkUpdates(token: String?) {
-            if (!valid(token) || !allowRate(lastCheckUpdates, 1000L)) return
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) checkForUpdates(manual = true)
-            }
-        }
+        fun setTheme(token: String?, name: String?) = bridge.setTheme(token, name)
+
+        @JavascriptInterface
+        fun isSystemDark(token: String?): Boolean = bridge.isSystemDark(token)
+
+        @JavascriptInterface
+        fun checkUpdates(token: String?) = bridge.checkUpdates(token)
 
         /** Android 12+ sends site links to the browser until the user allows them here; only the site's owner could verify them. */
         @JavascriptInterface
-        fun openLinkSettings(token: String?) {
-            if (!valid(token) || !allowRate(lastOpenLinkSettings, 1000L)) return
-            val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
-            } else {
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS
-            }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                try {
-                    startActivity(Intent(action, Uri.parse("package:$packageName")))
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(this@MainActivity, "Brak tego ekranu w ustawieniach telefonu", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+        fun openLinkSettings(token: String?) = bridge.openLinkSettings(token)
     }
 
     override fun onPause() {

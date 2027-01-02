@@ -1,5 +1,6 @@
 package org.karafeed
 
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -10,7 +11,6 @@ import android.webkit.JavascriptInterface
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -20,7 +20,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * magic-byte sniffing, filename sanitization, per-file size cap, concurrency cap,
  * constant-time token validation, and synchronized lifecycle cleanup.
  */
-class MediaSaver(context: Context, initialToken: String) {
+class MediaSaver internal constructor(
+    private val resolver: ContentResolver?,
+    initialToken: String,
+) {
+    constructor(context: Context, initialToken: String) : this(context.applicationContext.contentResolver, initialToken)
     private class Item(val uri: Uri, val out: OutputStream, val kind: String, val ext: String) {
         var bytesWritten: Long = 0L
         val header = ByteArray(18)
@@ -130,7 +134,6 @@ class MediaSaver(context: Context, initialToken: String) {
             }?.value
     }
 
-    private val resolver = context.applicationContext.contentResolver
     private val lock = Any()
     private val items = HashMap<Int, Item>()
     private val lastId = AtomicInteger(0)
@@ -139,10 +142,7 @@ class MediaSaver(context: Context, initialToken: String) {
 
     private val activeTokenBytes = initialToken.toByteArray(StandardCharsets.UTF_8)
 
-    private fun validToken(token: String?): Boolean {
-        if (token.isNullOrEmpty()) return false
-        return MessageDigest.isEqual(activeTokenBytes, token.toByteArray(StandardCharsets.UTF_8))
-    }
+    private fun validToken(token: String?): Boolean = BridgeGuard.isValidToken(activeTokenBytes, token)
 
     /** Whether this app's album still holds the file; deleted and binned files do not count. */
     @JavascriptInterface
@@ -154,8 +154,9 @@ class MediaSaver(context: Context, initialToken: String) {
         } else {
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI to VIDEO_FOLDER
         }
+        val activeResolver = resolver ?: return false
         return try {
-            resolver.query(
+            activeResolver.query(
                 collection,
                 arrayOf(MediaStore.MediaColumns._ID),
                 "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
@@ -204,9 +205,10 @@ class MediaSaver(context: Context, initialToken: String) {
         }
         var uri: Uri? = null
         var out: OutputStream? = null
+        val activeResolver = resolver ?: return -1
         return try {
-            uri = resolver.insert(collection, values) ?: return -1
-            out = resolver.openOutputStream(uri) ?: throw IOException("no stream")
+            uri = activeResolver.insert(collection, values) ?: return -1
+            out = activeResolver.openOutputStream(uri) ?: throw IOException("no stream")
             val id = lastId.incrementAndGet()
             val item = Item(uri, out, type.substringBefore('/'), ext)
             val rejected = synchronized(lock) {
@@ -324,12 +326,12 @@ class MediaSaver(context: Context, initialToken: String) {
                 }
             }
             try {
-                resolver.update(item.uri, publishValues, null, null) > 0
+                (resolver?.update(item.uri, publishValues, null, null) ?: 0) > 0
             } catch (_: IllegalArgumentException) {
                 val fallbackValues = ContentValues().apply {
                     put(MediaStore.MediaColumns.IS_PENDING, 0)
                 }
-                resolver.update(item.uri, fallbackValues, null, null) > 0
+                (resolver?.update(item.uri, fallbackValues, null, null) ?: 0) > 0
             }
         } catch (_: Exception) {
             false
@@ -344,6 +346,7 @@ class MediaSaver(context: Context, initialToken: String) {
      */
     @Suppress("DEPRECATION") // setIncludePending works on every supported version; its replacement needs API 30
     fun cleanupOrphans() {
+        val activeResolver = resolver ?: return
         val targets = listOf(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI to IMAGE_FOLDER,
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI to VIDEO_FOLDER,
@@ -352,7 +355,7 @@ class MediaSaver(context: Context, initialToken: String) {
             val staleUris = ArrayList<Uri>()
             val oldest = System.currentTimeMillis() / 1000 - ORPHAN_AGE_SECONDS
             try {
-                resolver.query(
+                activeResolver.query(
                     MediaStore.setIncludePending(collection), // left out of results by default
                     arrayOf(MediaStore.MediaColumns._ID),
                     "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 1" +
@@ -406,7 +409,7 @@ class MediaSaver(context: Context, initialToken: String) {
 
     private fun delete(uri: Uri) {
         try {
-            resolver.delete(uri, null, null)
+            resolver?.delete(uri, null, null)
         } catch (_: Exception) {
         }
     }
