@@ -640,6 +640,8 @@
             transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 999px; background: var(--chip); color: var(--fg);
             font: 600 13px sans-serif; pointer-events: none; text-align: center; max-width: 82%; }
     :host(.blur-media) .thumb:not(.unblur) > img { filter: blur(18px) brightness(0.6); transform: scale(1.12); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .layer:focus { outline: none; }
   `);
   root.adoptedStyleSheets = [css];
   const syncBlur = () => {
@@ -1589,12 +1591,94 @@
   let backFallback = null;
   let skipLatePop = null;
 
+  let dialogIdSeq = 0;
+  const FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  function getFocusable(container) {
+    return [...container.querySelectorAll(FOCUSABLE_SELECTOR)].filter(el =>
+      !el.hidden && !el.closest('[hidden]') && el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length > 0
+    );
+  }
+  function focusLayer(layer) {
+    if (!layer?.isConnected) return;
+    const focusables = getFocusable(layer);
+    const target = focusables.find(el => el.tagName !== 'INPUT') || focusables[0] || layer;
+    target.focus({ preventScroll: true });
+  }
+  function restoreFocus(closedLayers) {
+    if (!closedLayers.length) return;
+    const target = closedLayers[0]._returnFocus;
+    const remaining = root.querySelectorAll('.layer');
+    if (remaining.length) {
+      const top = remaining[remaining.length - 1];
+      if (target && target.isConnected && top.contains(target) && target.getClientRects().length > 0) {
+        target.focus({ preventScroll: true });
+      } else {
+        focusLayer(top);
+      }
+      return;
+    }
+    if (target && target.isConnected && !target.closest('[data-virtual="1"]') && target.getClientRects().length > 0) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+    const feedEl = root.querySelector('.feed');
+    if (feedEl && feedEl.clientHeight && feedEl.children.length) {
+      const idx = Math.max(0, Math.min(Math.round(feedEl.scrollTop / feedEl.clientHeight) || 0, feedEl.children.length - 1));
+      const card = feedEl.children[idx];
+      if (card) {
+        if (card.tabIndex < 0) card.tabIndex = -1;
+        card.focus({ preventScroll: true });
+        return;
+      }
+    }
+    root.querySelector('nav button')?.focus({ preventScroll: true });
+  }
+  root.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    const layers = root.querySelectorAll('.layer');
+    if (!layers.length) return;
+    const top = layers[layers.length - 1];
+    const focusables = getFocusable(top);
+    if (!focusables.length) {
+      event.preventDefault();
+      top.focus({ preventScroll: true });
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = root.activeElement;
+    if (event.shiftKey) {
+      if (!active || active === first || !top.contains(active)) {
+        event.preventDefault();
+        last.focus({ preventScroll: true });
+      }
+    } else if (!active || active === last || !top.contains(active)) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  });
+
   // Every layer is one history entry, so Android's back button closes the top one.
   function openLayer(layer) {
     pauseAll();
     if (!root.querySelector('.layer')) current?.rememberShown?.();
+    const opener = root.activeElement || (document.activeElement !== host ? document.activeElement : null);
+    layer._returnFocus = opener;
+    layer.setAttribute('role', 'dialog');
+    layer.setAttribute('aria-modal', 'true');
+    if (layer.tabIndex < 0) layer.tabIndex = -1;
+    if (!layer.hasAttribute('aria-label') && !layer.hasAttribute('aria-labelledby')) {
+      const heading = layer.querySelector('header strong');
+      if (heading) {
+        if (!heading.id) heading.id = `kara-dlg-${++dialogIdSeq}`;
+        layer.setAttribute('aria-labelledby', heading.id);
+      } else {
+        layer.setAttribute('aria-label', 'Panel');
+      }
+    }
     history.pushState({ layer: root.querySelectorAll('.layer').length + 1 }, '');
     root.append(layer);
+    focusLayer(layer);
     current?.save();
   }
   addEventListener('popstate', event => {
@@ -1612,16 +1696,21 @@
     }
     // Two quick back presses can arrive as one event, so close down to the depth of the entry reached.
     let skipSave = false;
-    [...root.querySelectorAll('.layer')].slice(event.state?.layer || 0).forEach(layer => {
+    const closedLayers = [...root.querySelectorAll('.layer')].slice(event.state?.layer || 0);
+    closedLayers.forEach(layer => {
       if (layer.skipSave?.()) skipSave = true;
       layer.abort?.abort();
       layer.cleanup?.();
       layer.remove();
     });
+    const layersBeforeNext = root.querySelectorAll('.layer').length;
     const next = pendingAfterPop;
     pendingAfterPop = null;
     if (next) next();
     else if (!skipSave) current?.save();
+    if (closedLayers.length && root.querySelectorAll('.layer').length <= layersBeforeNext) {
+      restoreFocus(closedLayers);
+    }
     pauseAll();
     playVisible();
   });
@@ -1642,6 +1731,7 @@
       const layers = root.querySelectorAll('.layer');
       const top = layers[layers.length - 1];
       const skipSave = Boolean(top?.skipSave?.());
+      const closedLayers = top ? [top] : [];
       if (top) {
         top.abort?.abort();
         top.cleanup?.();
@@ -1650,10 +1740,14 @@
       // The real back event can arrive late and would close a second panel.
       skipLatePop = token;
       setTimeout(() => { if (skipLatePop === token) skipLatePop = null; }, 1500);
+      const layersBeforeNext = root.querySelectorAll('.layer').length;
       const next = pendingAfterPop;
       pendingAfterPop = null;
       if (next) next();
       else if (!skipSave) current?.save();
+      if (closedLayers.length && root.querySelectorAll('.layer').length <= layersBeforeNext) {
+        restoreFocus(closedLayers);
+      }
       pauseAll();
       playVisible();
     }, 300);
@@ -1814,6 +1908,7 @@
     const viewer = makeFeed();
     const fileIdx = Math.max(0, [...start.files.keys()].indexOf(url));
     const layer = make('div', { className: 'layer' }, viewer.el, make('nav', {}, button('← Wróć do wątku', () => goBack())));
+    layer.setAttribute('aria-label', 'Przeglądarka mediów');
     layer.cleanup = () => viewer.destroy();
     if (fileIdx > 0) layer.dataset.aligning = '1';
     openLayer(layer);
