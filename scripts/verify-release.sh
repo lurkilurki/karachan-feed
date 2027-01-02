@@ -75,7 +75,7 @@ echo "OK: APK signature verifies"
 # 2. Signing certificate.
 mapfile -t certs < <(printf '%s\n' "$verify_out" \
   | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' \
-  | tr 'A-F:' 'a-f' | tr -d ':')
+  | tr 'A-F' 'a-f' | tr -d ':')
 if [[ ${#certs[@]} -eq 0 ]]; then
   echo "$verify_out" >&2
   fail "no signer certificate SHA-256 found in apksigner output"
