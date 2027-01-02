@@ -635,6 +635,11 @@
     .action-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 50px;
                   padding: 10px 16px; text-align: left; font-size: 15px; font-weight: 500; color: var(--fg); }
     .action-row .chev { color: var(--dim); font-size: 20px; line-height: 1; }
+    .clear-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; }
+    .clear-confirm span { font-size: 14px; color: var(--fg); }
+    .clear-confirm-btns { display: flex; gap: 8px; }
+    .clear-confirm-btns button { padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--chip); color: var(--fg); font-size: 13px; font-weight: 600; }
+    .clear-confirm-btns .danger { background: rgba(255, 77, 109, 0.16); border-color: rgba(255, 77, 109, 0.45); color: #ff5c7c; }
     :host(.blur-media) .slide:not(.unblur) > img, :host(.blur-media) .slide:not(.unblur) > video { filter: blur(28px) brightness(0.6); transform: scale(1.08); }
     :host(.blur-media) .slide:not(.unblur)::after { content: 'Ukryte media — dotknij, aby pokazać'; position: absolute; left: 50%; top: 50%; z-index: 2;
             transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 999px; background: var(--chip); color: var(--fg);
@@ -2118,12 +2123,14 @@
     clearRecentSeen();
   }
 
+  const FEED_CACHE_LIMIT = 20;
   function readFeedCache(board) {
     for (const storageKey of ['karaFeedCache', SAVED]) {
       try {
         const saved = JSON.parse(localStorage.getItem(storageKey));
         if (saved?.board !== board || !Array.isArray(saved.posts)) continue;
-        const posts = saved.posts.map(sanitizeSavedPost).filter(Boolean);
+        if (!Number.isFinite(saved.at) || Math.abs(Date.now() - saved.at) > KEEP_MS) continue;
+        const posts = saved.posts.map(sanitizeSavedPost).filter(Boolean).slice(0, FEED_CACHE_LIMIT);
         if (posts.length) return posts;
       } catch { /* ignore broken cache */ }
     }
@@ -2592,12 +2599,36 @@
         make('strong', {}, 'Wyczyść historię obejrzanych'),
         make('small', {}, `Zapamiętano: ${seenCount()}`)),
       make('span', { className: 'chev' }, '›'));
+    const clearConfirmEl = make('div', { className: 'clear-confirm', hidden: true });
+    const closeClearConfirm = () => {
+      clearConfirmEl.hidden = true;
+      clearSeenRow.hidden = false;
+      clearSeenRow.focus({ preventScroll: true });
+    };
+    const clearConfirmYes = make('button', {
+      type: 'button',
+      className: 'danger',
+      onclick: () => {
+        clearAllSeen();
+        current?.clearSeenMemory?.();
+        historyCleared = true;
+        clearSeenRow.querySelector('small').textContent = 'Zapamiętano: 0';
+        closeClearConfirm();
+        showNotice('Wyczyszczono historię obejrzanych');
+      },
+    }, 'Wyczyść');
+    const clearConfirmNo = make('button', {
+      type: 'button',
+      onclick: closeClearConfirm,
+    }, 'Anuluj');
+    clearConfirmEl.append(
+      make('span', {}, 'Wyczyścić całą historię obejrzanych?'),
+      make('div', { className: 'clear-confirm-btns' }, clearConfirmYes, clearConfirmNo),
+    );
     clearSeenRow.onclick = () => {
-      clearAllSeen();
-      current?.clearSeenMemory?.();
-      historyCleared = true;
-      clearSeenRow.querySelector('small').textContent = 'Zapamiętano: 0';
-      showNotice('Wyczyszczono historię obejrzanych');
+      clearSeenRow.hidden = true;
+      clearConfirmEl.hidden = false;
+      clearConfirmNo.focus({ preventScroll: true });
     };
 
     const gayRow = makeSwitchRow('Dział /g/ (Gay Bar)', '', gayBarChoice === '1', () => {
@@ -2645,6 +2676,7 @@
         make('div', { className: 'view-pad' }, filterSeg),
         seenRow,
         clearSeenRow,
+        clearConfirmEl,
         make('h3', {}, 'Ochrona NSFW'),
         make('div', { className: 'view-pad' }, nsfwSeg, nsfwDesc),
         gayRow,
@@ -2944,7 +2976,7 @@
       if (!wrote) return false;
       if (!cacheCleared) {
         try {
-          const cachePosts = shown.slice(index, index + 20).map(p => ({ ...p, files: [...p.files] }));
+          const cachePosts = shown.slice(index, index + FEED_CACHE_LIMIT).map(p => ({ ...p, files: [...p.files] }));
           localStorage.setItem('karaFeedCache', JSON.stringify({ at: Date.now(), board, posts: cachePosts }));
         } catch { /* storage off */ }
       }
