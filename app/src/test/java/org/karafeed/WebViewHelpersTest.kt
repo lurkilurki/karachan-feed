@@ -2,42 +2,80 @@ package org.karafeed
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebViewHelpersTest {
     @Test
-    fun isExternalHttpUrlAcceptsOnlyHttpAndHttpsWithHost() {
+    fun normalizeExternalHttpsUrlAcceptsOnlyCleanHttpsAndRebuildsNormalizedUrl() {
+        assertEquals(
+            "https://karachan.org/s/",
+            WebViewHelpers.normalizeExternalHttpsUrl("https://karachan.org/s/"),
+        )
+        assertEquals(
+            "https://karachan.org/b/res/1.html?a=1#p2",
+            WebViewHelpers.normalizeExternalHttpsUrl("  HTTPS://Karachan.ORG:443/b/res/1.html?a=1#p2  "),
+        )
+        assertEquals(
+            "https://github.com/lurkilurki/karachan-feed/releases/tag/v2.36",
+            WebViewHelpers.normalizeExternalHttpsUrl("https://github.com/lurkilurki/karachan-feed/releases/tag/v2.36"),
+        )
+        assertEquals(
+            "https://karachan.org/b/src/file%20name.jpg",
+            WebViewHelpers.normalizeExternalHttpsUrl("https://karachan.org/b/src/file%20name.jpg"),
+        )
         assertTrue(WebViewHelpers.isExternalHttpUrl("https://karachan.org/s/"))
-        assertTrue(WebViewHelpers.isExternalHttpUrl("HTTP://example.com/file.zip"))
-        assertTrue(WebViewHelpers.isExternalHttpUrl("  https://karachan.org/b/res/1.html  "))
 
-        assertFalse(WebViewHelpers.isExternalHttpUrl(null))
-        assertFalse(WebViewHelpers.isExternalHttpUrl(""))
-        assertFalse(WebViewHelpers.isExternalHttpUrl("   "))
-        assertFalse(WebViewHelpers.isExternalHttpUrl("javascript:alert(1)"))
-        assertFalse(WebViewHelpers.isExternalHttpUrl("file:///etc/passwd"))
-        assertFalse(WebViewHelpers.isExternalHttpUrl("content://org.karafeed/test"))
-        assertFalse(WebViewHelpers.isExternalHttpUrl("intent://scan/#Intent;end"))
-        assertFalse(WebViewHelpers.isExternalHttpUrl("data:text/plain;base64,SGk="))
-        assertFalse(WebViewHelpers.isExternalHttpUrl("https:///no-host"))
-        assertFalse(WebViewHelpers.isExternalHttpUrl("not a url"))
+        val rejected = listOf(
+            null,
+            "",
+            "   ",
+            "http://karachan.org/s/",
+            "HTTP://example.com/file.zip",
+            "https://karachan.org@evil.example/b/",
+            "https://user:pass@karachan.org/b/",
+            "https://@karachan.org/b/",
+            "https://karachan.org/b/\nfoo",
+            "https://karachan.org/b/ foo",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "content://org.karafeed/test",
+            "intent://scan/#Intent;end",
+            "data:text/plain;base64,SGk=",
+            "https:///no-host",
+            "not a url",
+        )
+        for (bad in rejected) {
+            assertNull("Expected null for: $bad", WebViewHelpers.normalizeExternalHttpsUrl(bad))
+            assertFalse("Expected false for: $bad", WebViewHelpers.isExternalHttpUrl(bad))
+        }
     }
 
     @Test
-    fun resolveBrowserUrlPrefersCurrentThenFallbackThenDefault() {
+    fun resolveBrowserUrlRequiresSiteOriginAndFallsBackCleanly() {
         assertEquals(
             "https://karachan.org/b/res/123.html",
-            WebViewHelpers.resolveBrowserUrl("https://karachan.org/b/res/123.html", "https://karachan.org/s/", "https://karachan.org/s/"),
+            WebViewHelpers.resolveBrowserUrl("  HTTPS://Karachan.org:443/b/res/123.html ", "https://karachan.org/s/", "https://karachan.org/s/"),
+        )
+        assertEquals(
+            "https://www.karachan.org/s/",
+            WebViewHelpers.resolveBrowserUrl("https://evil.example/phish", "https://www.karachan.org/s/", "https://karachan.org/s/"),
         )
         assertEquals(
             "https://karachan.org/s/",
-            WebViewHelpers.resolveBrowserUrl("about:blank", "https://karachan.org/s/", "https://karachan.org/default"),
+            WebViewHelpers.resolveBrowserUrl("http://karachan.org/b/", "https://karachan.org@evil.example/b/", "https://karachan.org/s/"),
         )
         assertEquals(
-            "https://karachan.org/default",
-            WebViewHelpers.resolveBrowserUrl(null, "javascript:void(0)", "https://karachan.org/default"),
+            "https://karachan.org/s/",
+            WebViewHelpers.resolveBrowserUrl(null, "javascript:void(0)", "https://karachan.org/s/"),
         )
+    }
+
+    @Test
+    fun formatUrlForDisplayTrimsAndTruncatesLongUrls() {
+        assertEquals("https://karachan.org/s/", WebViewHelpers.formatUrlForDisplay("  https://karachan.org/s/  "))
+        assertEquals("https://ka…", WebViewHelpers.formatUrlForDisplay("https://karachan.org/very/long/path", maxLength = 10))
     }
 
     @Test

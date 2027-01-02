@@ -90,22 +90,54 @@ internal object WebViewHelpers {
         else -> RendererRecoveryAction.RECREATE_NOW
     }
 
-    fun isExternalHttpUrl(url: String?): Boolean {
+    /**
+     * Validates an external HTTPS URL and rebuilds it from parsed URI parts so the browser
+     * receives a normalized string without userInfo, control characters, or parser discrepancies.
+     */
+    fun normalizeExternalHttpsUrl(url: String?): String? {
         val trimmed = url?.trim()
-        if (trimmed.isNullOrEmpty()) return false
+        if (trimmed.isNullOrEmpty()) return null
+        if (trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
         return try {
             val uri = URI(trimmed)
-            val scheme = uri.scheme?.lowercase(Locale.ROOT)
-            (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
+            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+            if (scheme != "https") return null
+            if (uri.rawUserInfo != null) return null
+            val host = uri.host?.lowercase(Locale.ROOT)
+            if (host.isNullOrBlank()) return null
+            val port = uri.port
+            if (port != -1 && port !in 1..65535) return null
+            val normalizedPort = if (port == 443) -1 else port
+            val rebuilt = StringBuilder("https://").append(host)
+            if (normalizedPort != -1) rebuilt.append(':').append(normalizedPort)
+            val rawPath = uri.rawPath.orEmpty()
+            if (rawPath.isNotEmpty()) {
+                if (!rawPath.startsWith("/")) return null
+                rebuilt.append(rawPath)
+            }
+            if (uri.rawQuery != null) rebuilt.append('?').append(uri.rawQuery)
+            if (uri.rawFragment != null) rebuilt.append('#').append(uri.rawFragment)
+            val verified = URI(rebuilt.toString())
+            if (verified.scheme != "https" || verified.rawUserInfo != null || verified.host != host) return null
+            verified.toASCIIString()
         } catch (_: Exception) {
-            false
+            null
         }
     }
 
-    fun resolveBrowserUrl(currentUrl: String?, fallbackUrl: String?, defaultUrl: String): String = when {
-        isExternalHttpUrl(currentUrl) -> currentUrl!!.trim()
-        isExternalHttpUrl(fallbackUrl) -> fallbackUrl!!.trim()
-        else -> defaultUrl
+    fun isExternalHttpUrl(url: String?): Boolean = normalizeExternalHttpsUrl(url) != null
+
+    fun resolveBrowserUrl(currentUrl: String?, fallbackUrl: String?, defaultUrl: String): String {
+        for (candidate in arrayOf(currentUrl, fallbackUrl)) {
+            val normalized = normalizeExternalHttpsUrl(candidate)
+            if (normalized != null && DeepLinkPolicy.isSite(normalized)) return normalized
+        }
+        return defaultUrl
+    }
+
+    fun formatUrlForDisplay(url: String, maxLength: Int = 120): String {
+        val trimmed = url.trim()
+        return if (trimmed.length <= maxLength) trimmed else trimmed.take(maxLength) + "…"
     }
 
     fun dialogTitleForUrl(url: String?): String {
@@ -115,7 +147,7 @@ internal object WebViewHelpers {
                 val uri = URI(trimmed)
                 val scheme = uri.scheme?.lowercase(Locale.ROOT)
                 val host = uri.host?.lowercase(Locale.ROOT)
-                if ((scheme == "http" || scheme == "https") && !host.isNullOrBlank()) {
+                if ((scheme == "http" || scheme == "https") && uri.rawUserInfo == null && !host.isNullOrBlank()) {
                     return host.take(64)
                 }
             } catch (_: Exception) {

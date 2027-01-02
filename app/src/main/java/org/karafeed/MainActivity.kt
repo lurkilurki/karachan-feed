@@ -267,7 +267,10 @@ class MainActivity : Activity() {
                     dismissPageDialog()
                     pageDialog = AlertDialog.Builder(this@MainActivity)
                         .setTitle("Wybór pliku niedostępny")
-                        .setMessage("Aplikacja nie obsługuje wysyłania plików na zwykłej stronie. Możesz otworzyć tę stronę w zewnętrznej przeglądarce.")
+                        .setMessage(
+                            "Aplikacja nie obsługuje wysyłania plików na zwykłej stronie. Możesz otworzyć tę stronę w zewnętrznej przeglądarce:\n\n" +
+                                WebViewHelpers.formatUrlForDisplay(targetUrl),
+                        )
                         .setPositiveButton("Otwórz w przeglądarce") { _, _ ->
                             pageDialog = null
                             openExternalHttpUrl(targetUrl)
@@ -525,9 +528,9 @@ class MainActivity : Activity() {
     }
 
     private fun openExternalHttpUrl(url: String): Boolean {
-        if (!WebViewHelpers.isExternalHttpUrl(url)) return false
+        val normalized = WebViewHelpers.normalizeExternalHttpsUrl(url) ?: return false
         return try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).addCategory(Intent.CATEGORY_BROWSABLE))
             true
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, "Brak aplikacji do otwarcia linku", Toast.LENGTH_SHORT).show()
