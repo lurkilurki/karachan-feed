@@ -17,6 +17,11 @@ internal enum class RendererRecoveryAction {
     RECREATE_NOW,
 }
 
+internal sealed class WebViewInitResult<out T> {
+    data class Ready<T>(val webView: T, val atDocumentStart: Boolean) : WebViewInitResult<T>()
+    data object Unavailable : WebViewInitResult<Nothing>()
+}
+
 internal object WebViewHelpers {
     const val PREF_RENDERER_CRASHES = "renderer_crashes"
     const val PREF_RENDERER_KILLS = "renderer_kills"
@@ -161,6 +166,61 @@ internal object WebViewHelpers {
         if (message.isNullOrBlank()) return ""
         val normalized = message.replace("\r\n", "\n").replace("\r", "\n").trim()
         return if (normalized.length <= maxLength) normalized else normalized.take(maxLength) + "…"
+    }
+
+    /**
+     * Fatal JVM/ART errors that indicate a broken VM rather than a missing or disabled WebView
+     * package and must not be swallowed.
+     */
+    fun isFatalError(t: Throwable): Boolean =
+        t is VirtualMachineError || t is ThreadDeath
+
+    /**
+     * Initializes WebView strictly in order:
+     * 1. Check whether a WebView package is present and enabled (platform API, never androidx.webkit).
+     * 2. Instantiate the platform WebView before touching androidx.webkit so a disabled package
+     *    fails in WebViewFactory rather than poisoning androidx.webkit's static LAZY_FACTORY_HOLDER
+     *    initializer for the rest of the process lifetime.
+     * 3. Query androidx.webkit feature support only after WebView creation succeeds.
+     *
+     * Non-fatal Throwables (including ExceptionInInitializerError, NoClassDefFoundError,
+     * UnsatisfiedLinkError, and AndroidRuntimeException) map to Unavailable; fatal VM errors
+     * are rethrown.
+     */
+    fun <T> initializeWebView(
+        hasEnabledPackage: () -> Boolean,
+        createWebView: () -> T,
+        destroyWebView: (T) -> Unit,
+        supportsDocumentStartScript: () -> Boolean,
+    ): WebViewInitResult<T> {
+        val packageOk = try {
+            hasEnabledPackage()
+        } catch (t: Throwable) {
+            if (isFatalError(t)) throw t
+            return WebViewInitResult.Unavailable
+        }
+        if (!packageOk) return WebViewInitResult.Unavailable
+
+        val webView = try {
+            createWebView()
+        } catch (t: Throwable) {
+            if (isFatalError(t)) throw t
+            return WebViewInitResult.Unavailable
+        }
+
+        val atDocumentStart = try {
+            supportsDocumentStartScript()
+        } catch (t: Throwable) {
+            if (isFatalError(t)) throw t
+            try {
+                destroyWebView(webView)
+            } catch (dt: Throwable) {
+                if (isFatalError(dt)) throw dt
+            }
+            return WebViewInitResult.Unavailable
+        }
+
+        return WebViewInitResult.Ready(webView, atDocumentStart)
     }
 }
 

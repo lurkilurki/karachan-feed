@@ -124,18 +124,27 @@ class MainActivity : Activity() {
         }
         setContentView(frame)
 
+        val webViewInit = WebViewHelpers.initializeWebView(
+            hasEnabledPackage = {
+                val pkg = WebView.getCurrentWebViewPackage()
+                pkg != null && pkg.applicationInfo?.enabled != false
+            },
+            createWebView = { WebView(this) },
+            destroyWebView = { it.destroy() },
+            // Only a script that runs before the page's own can keep the save token from them, so older WebViews cannot save.
+            supportsDocumentStartScript = {
+                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            },
+        )
+        val (createdWeb, atDocumentStart) = when (webViewInit) {
+            is WebViewInitResult.Ready -> webViewInit.webView to webViewInit.atDocumentStart
+            WebViewInitResult.Unavailable -> {
+                handleWebViewUnavailable()
+                return
+            }
+        }
         // Android keeps this state when it stops the app in the background, but not after the user closes it.
         val returning = (savedInstanceState != null).toString()
-        // Only a script that runs before the page's own can keep the save token from them, so older WebViews cannot save.
-        val atDocumentStart = try {
-            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-        } catch (_: Exception) {
-            handleWebViewUnavailable()
-            return
-        } catch (_: UnsatisfiedLinkError) {
-            handleWebViewUnavailable()
-            return
-        }
         val feedScript = assets.open("feed.js").bufferedReader().use { it.readText() }
             .replace("@SAVE_TOKEN@", if (atDocumentStart) saveToken else "")
             .replace("@RETURNING@", returning)
@@ -153,16 +162,6 @@ class MainActivity : Activity() {
                 isDaemon = true
                 start()
             }
-        }
-
-        val createdWeb = try {
-            WebView(this)
-        } catch (_: Exception) {
-            handleWebViewUnavailable()
-            return
-        } catch (_: UnsatisfiedLinkError) {
-            handleWebViewUnavailable()
-            return
         }
         web = createdWeb.apply {
             settings.javaScriptEnabled = true
@@ -1009,8 +1008,9 @@ class MainActivity : Activity() {
             // Cookies are written lazily; this keeps the accepted terms and browser check for the next launch.
             try {
                 CookieManager.getInstance().flush()
-            } catch (_: RuntimeException) {
-                // WebView package may be mid-update
+            } catch (t: Throwable) {
+                if (WebViewHelpers.isFatalError(t)) throw t
+                // WebView package may be mid-update or disabled
             }
         }
         super.onPause()
