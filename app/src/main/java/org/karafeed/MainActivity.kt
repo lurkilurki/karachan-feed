@@ -47,9 +47,9 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-private const val START = "https://karachan.org/s/"
+private const val START = DeepLinkPolicy.START_URL
 private const val HELD_URL = "heldUrl"
-private val SITE_ORIGINS = setOf("https://karachan.org", "https://www.karachan.org")
+private val SITE_ORIGINS = DeepLinkPolicy.SITE_ORIGINS
 private const val CRASH_WINDOW_MS = 60_000L
 private const val MAX_CRASH_RECREATES = 3
 private const val OFFICIAL_CERT_SHA256 = "d820955a1844683932131207f7dc13e6d1fd2764a9dfe55bee9d81d42546b676"
@@ -61,12 +61,8 @@ private enum class PendingInstallState {
     FROM_PERMISSION_SETTINGS,
 }
 
-private fun isSite(uri: Uri): Boolean {
-    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
-    val host = uri.host?.lowercase(Locale.ROOT) ?: return false
-    if (uri.userInfo != null) return false
-    return (uri.port == -1 || uri.port == 443) && "$scheme://$host" in SITE_ORIGINS
-}
+private fun isSite(uri: Uri): Boolean =
+    DeepLinkPolicy.isSiteParts(uri.scheme, uri.host, uri.userInfo, uri.port)
 
 class MainActivity : Activity() {
     private lateinit var web: WebView
@@ -360,7 +356,11 @@ class MainActivity : Activity() {
             }
         }
         // After a restart feed.js returns to the saved place; the link that once opened the app is old by then.
-        heldUrl = if (savedInstanceState == null) launchUrl() else savedInstanceState.getString(HELD_URL) ?: START
+        heldUrl = DeepLinkPolicy.resolveInitialHeldUrl(
+            hasSavedInstanceState = savedInstanceState != null,
+            savedHeldUrl = savedInstanceState?.getString(HELD_URL),
+            launchUrl = ::launchUrl,
+        )
         val currentVersion = currentVersionName()
         val savedUpdate = if (currentVersion != null) UpdateChecker.getRequiredUpdate(prefs, currentVersion) else null
         requiredUpdate = savedUpdate
@@ -371,14 +371,19 @@ class MainActivity : Activity() {
 
     /** Nothing loads or plays behind an update that cannot be skipped. */
     private fun syncPageWithUpdate() {
-        if (webDestroyed) return
-        if (requiredUpdate != null && isOfficialBuild) {
+        val decision = DeepLinkPolicy.evaluateSyncPageWithUpdate(
+            webDestroyed = webDestroyed,
+            isMandatoryUpdateBlocking = requiredUpdate != null && isOfficialBuild,
+            resumed = resumed,
+            heldUrl = heldUrl,
+        )
+        heldUrl = decision.remainingHeldUrl
+        if (decision.pauseWeb) {
             web.onPause()
             return
         }
-        if (resumed) web.onResume()
-        heldUrl?.let {
-            heldUrl = null
+        if (decision.resumeWeb) web.onResume()
+        decision.urlToLoad?.let {
             lastMainFrameUrl = it
             web.loadUrl(it)
         }
@@ -693,31 +698,43 @@ class MainActivity : Activity() {
 
     /** Launcher opens the board. A karachan.org link from outside opens that exact page. */
     private fun launchUrl(): String {
-        if (intent?.action != Intent.ACTION_VIEW) return START
-        val data = intent?.data ?: return START
-        return if (isSite(data)) data.toString() else START
+        val data = intent?.data
+        return DeepLinkPolicy.resolveLaunchUrl(
+            isActionView = intent?.action == Intent.ACTION_VIEW,
+            dataUrl = data?.toString(),
+            dataIsSite = data != null && isSite(data),
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        if (intent.action != Intent.ACTION_VIEW) return
-        val data = intent.data ?: return
-        if (webViewUnavailable || !isSite(data) || isFinishing || isDestroyed) return
-        if (!webDestroyed && !(isOfficialBuild && requiredUpdate != null)) {
+        val data = intent.data
+        val decision = DeepLinkPolicy.evaluateNewIntent(
+            isActionView = intent.action == Intent.ACTION_VIEW,
+            dataUrl = data?.toString(),
+            dataIsSite = data != null && isSite(data),
+            webViewUnavailable = webViewUnavailable,
+            isFinishingOrDestroyed = isFinishing || isDestroyed,
+            webDestroyed = webDestroyed,
+            isMandatoryUpdateBlocking = isOfficialBuild && requiredUpdate != null,
+            updateDownloadRunning = updateDownloadRunning.get(),
+            hasPendingInstall = pendingInstallState != PendingInstallState.NONE,
+            errorDialogShowing = errorDialog?.isShowing == true,
+        )
+        if (!decision.accept) return
+        if (decision.dismissErrorDialog) {
             errorDialog?.dismiss()
             errorDialog = null
         }
-        heldUrl = data.toString() // after a crash the next activity opens it
-        if (webDestroyed && !updateDownloadRunning.get() &&
-            pendingInstallState == PendingInstallState.NONE && errorDialog?.isShowing != true
-        ) {
-            recreateAfterDownload = false
+        heldUrl = decision.newHeldUrl // after a crash the next activity opens it
+        if (decision.shouldRecreateNow) {
+            if (decision.clearRecreateAfterDownload) recreateAfterDownload = false
             recreate()
             return
         }
-        syncPageWithUpdate()
+        if (decision.shouldSyncPageWithUpdate) syncPageWithUpdate()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
