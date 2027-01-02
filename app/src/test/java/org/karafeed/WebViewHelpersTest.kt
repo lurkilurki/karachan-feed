@@ -208,4 +208,130 @@ class WebViewHelpersTest {
         assertTrue(r.shouldThrottle)
         assertFalse(r.bootChanged)
     }
+
+    @Test
+    fun initializeWebViewChecksPackageThenCreatesThenQueriesFeatureInOrder() {
+        val steps = mutableListOf<String>()
+        val result = WebViewHelpers.initializeWebView(
+            hasEnabledPackage = {
+                steps += "package"
+                true
+            },
+            createWebView = {
+                steps += "create"
+                "fake-webview"
+            },
+            destroyWebView = { steps += "destroy:$it" },
+            supportsDocumentStartScript = {
+                steps += "feature"
+                true
+            },
+        )
+        assertEquals(WebViewInitResult.Ready("fake-webview", atDocumentStart = true), result)
+        assertEquals(listOf("package", "create", "feature"), steps)
+    }
+
+    @Test
+    fun initializeWebViewStopsBeforeWebViewAndWebkitWhenPackageMissing() {
+        val steps = mutableListOf<String>()
+        val result = WebViewHelpers.initializeWebView(
+            hasEnabledPackage = {
+                steps += "package"
+                false
+            },
+            createWebView = {
+                steps += "create"
+                "fake-webview"
+            },
+            destroyWebView = { steps += "destroy" },
+            supportsDocumentStartScript = {
+                steps += "feature"
+                true
+            },
+        )
+        assertEquals(WebViewInitResult.Unavailable, result)
+        assertEquals(listOf("package"), steps)
+    }
+
+    @Test
+    fun initializeWebViewStopsBeforeWebkitWhenCreateWebViewFails() {
+        val steps = mutableListOf<String>()
+        val result = WebViewHelpers.initializeWebView(
+            hasEnabledPackage = {
+                steps += "package"
+                true
+            },
+            createWebView = {
+                steps += "create"
+                throw RuntimeException("MissingWebViewPackageException: not enabled for current user")
+            },
+            destroyWebView = { steps += "destroy" },
+            supportsDocumentStartScript = {
+                steps += "feature"
+                true
+            },
+        )
+        assertEquals(WebViewInitResult.Unavailable, result)
+        assertEquals(listOf("package", "create"), steps)
+    }
+
+    @Test
+    fun initializeWebViewCatchesLinkageErrorsAndDestroysCreatedWebView() {
+        val errors: List<Throwable> = listOf(
+            ExceptionInInitializerError(RuntimeException("MissingWebViewPackageException")),
+            NoClassDefFoundError("androidx.webkit.internal.WebViewGlueCommunicator"),
+            UnsatisfiedLinkError("libwebviewchromium.so"),
+        )
+        for (err in errors) {
+            var destroyed: String? = null
+            val result = WebViewHelpers.initializeWebView(
+                hasEnabledPackage = { true },
+                createWebView = { "created" },
+                destroyWebView = { destroyed = it },
+                supportsDocumentStartScript = { throw err },
+            )
+            assertEquals(WebViewInitResult.Unavailable, result)
+            assertEquals("created", destroyed)
+        }
+    }
+
+    @Test
+    fun initializeWebViewCatchesPackageProbeException() {
+        val result = WebViewHelpers.initializeWebView(
+            hasEnabledPackage = { throw SecurityException("denied") },
+            createWebView = { "unused" },
+            destroyWebView = { },
+            supportsDocumentStartScript = { true },
+        )
+        assertEquals(WebViewInitResult.Unavailable, result)
+    }
+
+    @Test
+    fun initializeWebViewRethrowsFatalVmErrors() {
+        val fatals: List<Throwable> = listOf(
+            OutOfMemoryError("oom"),
+            StackOverflowError("stack"),
+            InternalError("vm"),
+            ThreadDeath(),
+        )
+        for (fatal in fatals) {
+            assertTrue(WebViewHelpers.isFatalError(fatal))
+            var caught: Throwable? = null
+            try {
+                WebViewHelpers.initializeWebView(
+                    hasEnabledPackage = { true },
+                    createWebView = { "created" },
+                    destroyWebView = { },
+                    supportsDocumentStartScript = { throw fatal },
+                )
+            } catch (t: Throwable) {
+                caught = t
+            }
+            assertEquals(fatal, caught)
+        }
+        assertFalse(WebViewHelpers.isFatalError(ExceptionInInitializerError()))
+        assertFalse(WebViewHelpers.isFatalError(NoClassDefFoundError()))
+        assertFalse(WebViewHelpers.isFatalError(UnsatisfiedLinkError()))
+        assertFalse(WebViewHelpers.isFatalError(RuntimeException()))
+    }
 }
