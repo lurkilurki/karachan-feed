@@ -635,11 +635,23 @@
     .action-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 50px;
                   padding: 10px 16px; text-align: left; font-size: 15px; font-weight: 500; color: var(--fg); }
     .action-row .chev { color: var(--dim); font-size: 20px; line-height: 1; }
+    .clear-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; }
+    .clear-confirm span { font-size: 14px; color: var(--fg); }
+    .clear-confirm-btns { display: flex; gap: 8px; }
+    .clear-confirm-btns button { padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--chip); color: var(--fg); font-size: 13px; font-weight: 600; }
+    .clear-confirm-btns .danger { background: rgba(255, 77, 109, 0.16); border-color: rgba(255, 77, 109, 0.45); color: #ff5c7c; }
     :host(.blur-media) .slide:not(.unblur) > img, :host(.blur-media) .slide:not(.unblur) > video { filter: blur(28px) brightness(0.6); transform: scale(1.08); }
     :host(.blur-media) .slide:not(.unblur)::after { content: 'Ukryte media — dotknij, aby pokazać'; position: absolute; left: 50%; top: 50%; z-index: 2;
             transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 999px; background: var(--chip); color: var(--fg);
             font: 600 13px sans-serif; pointer-events: none; text-align: center; max-width: 82%; }
     :host(.blur-media) .thumb:not(.unblur) > img { filter: blur(18px) brightness(0.6); transform: scale(1.12); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .layer:focus { outline: none; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    @media (prefers-reduced-motion: reduce) {
+      .shade, .sheet, .heart-burst, .heart-burst.off, .edge-glow, .edge-glow.off { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+      .fav-card, .seg-thumb, .seg button, .switch, .switch::after { transition-duration: 0.01ms !important; }
+    }
   `);
   root.adoptedStyleSheets = [css];
   const syncBlur = () => {
@@ -671,6 +683,26 @@
     event.preventDefault();
     event.stopPropagation();
   }, true);
+  const liveRegion = make('div', { className: 'sr-only' });
+  liveRegion.setAttribute('role', 'status');
+  liveRegion.setAttribute('aria-live', 'polite');
+  liveRegion.setAttribute('aria-atomic', 'true');
+  let announceTimer = 0;
+  function announce(text) {
+    const msg = String(text || '').trim();
+    if (!msg) return;
+    if (!liveRegion.isConnected) root.append(liveRegion);
+    clearTimeout(announceTimer);
+    if (liveRegion.textContent === msg) {
+      liveRegion.textContent = '';
+      announceTimer = setTimeout(() => {
+        if (!liveRegion.isConnected) root.append(liveRegion);
+        liveRegion.textContent = msg;
+      }, 16);
+    } else {
+      liveRegion.textContent = msg;
+    }
+  }
   let noticeTimer = 0;
   let noticeEl = null;
   function showNotice(text) {
@@ -679,8 +711,13 @@
     const el = noticeEl = make('div', { className: 'pill' }, text);
     el.style.zIndex = '20';
     root.append(el);
+    announce(text);
     noticeTimer = setTimeout(() => {
-      if (noticeEl === el) { el.remove(); noticeEl = null; }
+      if (noticeEl === el) {
+        el.remove();
+        noticeEl = null;
+        if (liveRegion.textContent === String(text || '').trim()) liveRegion.textContent = '';
+      }
     }, 2400);
   }
   const mount = () => document.documentElement?.append(host);
@@ -1345,11 +1382,17 @@
       cancelAnimationFrame(glideFrame);
       glideFrame = 0;
     };
+    const prefersReducedMotion = () => Boolean(matchMedia?.('(prefers-reduced-motion: reduce)').matches);
     const glide = index => {
       stopGlide();
+      glideTo = index;
+      if (prefersReducedMotion()) {
+        el.style.scrollSnapType = '';
+        el.scrollTop = index * cardHeight();
+        return;
+      }
       const from = el.scrollTop;
       const started = performance.now();
-      glideTo = index;
       el.style.scrollSnapType = 'none';
       const step = now => {
         const part = Math.min(1, Math.max(0, now - started) / GLIDE_MS);
@@ -1589,12 +1632,94 @@
   let backFallback = null;
   let skipLatePop = null;
 
+  let dialogIdSeq = 0;
+  const FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  function getFocusable(container) {
+    return [...container.querySelectorAll(FOCUSABLE_SELECTOR)].filter(el =>
+      !el.hidden && !el.closest('[hidden]') && el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length > 0
+    );
+  }
+  function focusLayer(layer) {
+    if (!layer?.isConnected) return;
+    const focusables = getFocusable(layer);
+    const target = focusables.find(el => el.tagName !== 'INPUT') || focusables[0] || layer;
+    target.focus({ preventScroll: true });
+  }
+  function restoreFocus(closedLayers) {
+    if (!closedLayers.length) return;
+    const target = closedLayers[0]._returnFocus;
+    const remaining = root.querySelectorAll('.layer');
+    if (remaining.length) {
+      const top = remaining[remaining.length - 1];
+      if (target && target.isConnected && top.contains(target) && target.getClientRects().length > 0) {
+        target.focus({ preventScroll: true });
+      } else {
+        focusLayer(top);
+      }
+      return;
+    }
+    if (target && target.isConnected && !target.closest('[data-virtual="1"]') && target.getClientRects().length > 0) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+    const feedEl = root.querySelector('.feed');
+    if (feedEl && feedEl.clientHeight && feedEl.children.length) {
+      const idx = Math.max(0, Math.min(Math.round(feedEl.scrollTop / feedEl.clientHeight) || 0, feedEl.children.length - 1));
+      const card = feedEl.children[idx];
+      if (card) {
+        if (card.tabIndex < 0) card.tabIndex = -1;
+        card.focus({ preventScroll: true });
+        return;
+      }
+    }
+    root.querySelector('nav button')?.focus({ preventScroll: true });
+  }
+  root.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    const layers = root.querySelectorAll('.layer');
+    if (!layers.length) return;
+    const top = layers[layers.length - 1];
+    const focusables = getFocusable(top);
+    if (!focusables.length) {
+      event.preventDefault();
+      top.focus({ preventScroll: true });
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = root.activeElement;
+    if (event.shiftKey) {
+      if (!active || active === first || !top.contains(active)) {
+        event.preventDefault();
+        last.focus({ preventScroll: true });
+      }
+    } else if (!active || active === last || !top.contains(active)) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  });
+
   // Every layer is one history entry, so Android's back button closes the top one.
   function openLayer(layer) {
     pauseAll();
     if (!root.querySelector('.layer')) current?.rememberShown?.();
+    const opener = root.activeElement || (document.activeElement !== host ? document.activeElement : null);
+    layer._returnFocus = opener;
+    layer.setAttribute('role', 'dialog');
+    layer.setAttribute('aria-modal', 'true');
+    if (layer.tabIndex < 0) layer.tabIndex = -1;
+    if (!layer.hasAttribute('aria-label') && !layer.hasAttribute('aria-labelledby')) {
+      const heading = layer.querySelector('header strong');
+      if (heading) {
+        if (!heading.id) heading.id = `kara-dlg-${++dialogIdSeq}`;
+        layer.setAttribute('aria-labelledby', heading.id);
+      } else {
+        layer.setAttribute('aria-label', 'Panel');
+      }
+    }
     history.pushState({ layer: root.querySelectorAll('.layer').length + 1 }, '');
     root.append(layer);
+    focusLayer(layer);
     current?.save();
   }
   addEventListener('popstate', event => {
@@ -1612,16 +1737,21 @@
     }
     // Two quick back presses can arrive as one event, so close down to the depth of the entry reached.
     let skipSave = false;
-    [...root.querySelectorAll('.layer')].slice(event.state?.layer || 0).forEach(layer => {
+    const closedLayers = [...root.querySelectorAll('.layer')].slice(event.state?.layer || 0);
+    closedLayers.forEach(layer => {
       if (layer.skipSave?.()) skipSave = true;
       layer.abort?.abort();
       layer.cleanup?.();
       layer.remove();
     });
+    const layersBeforeNext = root.querySelectorAll('.layer').length;
     const next = pendingAfterPop;
     pendingAfterPop = null;
     if (next) next();
     else if (!skipSave) current?.save();
+    if (closedLayers.length && root.querySelectorAll('.layer').length <= layersBeforeNext) {
+      restoreFocus(closedLayers);
+    }
     pauseAll();
     playVisible();
   });
@@ -1642,6 +1772,7 @@
       const layers = root.querySelectorAll('.layer');
       const top = layers[layers.length - 1];
       const skipSave = Boolean(top?.skipSave?.());
+      const closedLayers = top ? [top] : [];
       if (top) {
         top.abort?.abort();
         top.cleanup?.();
@@ -1650,10 +1781,14 @@
       // The real back event can arrive late and would close a second panel.
       skipLatePop = token;
       setTimeout(() => { if (skipLatePop === token) skipLatePop = null; }, 1500);
+      const layersBeforeNext = root.querySelectorAll('.layer').length;
       const next = pendingAfterPop;
       pendingAfterPop = null;
       if (next) next();
       else if (!skipSave) current?.save();
+      if (closedLayers.length && root.querySelectorAll('.layer').length <= layersBeforeNext) {
+        restoreFocus(closedLayers);
+      }
       pauseAll();
       playVisible();
     }, 300);
@@ -1734,6 +1869,7 @@
       }
       inFlight = true;
       replace(list, make('div', { className: 'row' }, 'Wczytywanie wątku…'));
+      announce('Wczytywanie wątku…');
       try {
         const fetched = parsePosts(await fetchDoc(targetUrl.href, layer.abort.signal), targetUrl.href);
         if (layer.abort.signal.aborted || !layer.isConnected) return;
@@ -1797,6 +1933,7 @@
         if (quotedId) jump(quotedId);
       } catch (error) {
         if (layer.abort.signal.aborted || !layer.isConnected) return;
+        announce(`Nie udało się wczytać wątku (${error.message}).`);
         replace(list, make('div', { className: 'row' }, `Nie udało się wczytać wątku (${error.message}).`,
           // After an expired browser check only a real page load helps; /s/ then returns to the same post and thread.
           button('Spróbuj ponownie', error.status === 403 ? () => { if (current?.save()) location.replace('/s/'); else location.reload(); } : load)));
@@ -1814,6 +1951,7 @@
     const viewer = makeFeed();
     const fileIdx = Math.max(0, [...start.files.keys()].indexOf(url));
     const layer = make('div', { className: 'layer' }, viewer.el, make('nav', {}, button('← Wróć do wątku', () => goBack())));
+    layer.setAttribute('aria-label', 'Przeglądarka mediów');
     layer.cleanup = () => viewer.destroy();
     if (fileIdx > 0) layer.dataset.aligning = '1';
     openLayer(layer);
@@ -1989,12 +2127,14 @@
     clearRecentSeen();
   }
 
+  const FEED_CACHE_LIMIT = 20;
   function readFeedCache(board) {
     for (const storageKey of ['karaFeedCache', SAVED]) {
       try {
         const saved = JSON.parse(localStorage.getItem(storageKey));
         if (saved?.board !== board || !Array.isArray(saved.posts)) continue;
-        const posts = saved.posts.map(sanitizeSavedPost).filter(Boolean);
+        if (!Number.isFinite(saved.at) || Math.abs(Date.now() - saved.at) > KEEP_MS) continue;
+        const posts = saved.posts.map(sanitizeSavedPost).filter(Boolean).slice(0, FEED_CACHE_LIMIT);
         if (posts.length) return posts;
       } catch { /* ignore broken cache */ }
     }
@@ -2463,12 +2603,36 @@
         make('strong', {}, 'Wyczyść historię obejrzanych'),
         make('small', {}, `Zapamiętano: ${seenCount()}`)),
       make('span', { className: 'chev' }, '›'));
+    const clearConfirmEl = make('div', { className: 'clear-confirm', hidden: true });
+    const closeClearConfirm = () => {
+      clearConfirmEl.hidden = true;
+      clearSeenRow.hidden = false;
+      clearSeenRow.focus({ preventScroll: true });
+    };
+    const clearConfirmYes = make('button', {
+      type: 'button',
+      className: 'danger',
+      onclick: () => {
+        clearAllSeen();
+        current?.clearSeenMemory?.();
+        historyCleared = true;
+        clearSeenRow.querySelector('small').textContent = 'Zapamiętano: 0';
+        closeClearConfirm();
+        showNotice('Wyczyszczono historię obejrzanych');
+      },
+    }, 'Wyczyść');
+    const clearConfirmNo = make('button', {
+      type: 'button',
+      onclick: closeClearConfirm,
+    }, 'Anuluj');
+    clearConfirmEl.append(
+      make('span', {}, 'Wyczyścić całą historię obejrzanych?'),
+      make('div', { className: 'clear-confirm-btns' }, clearConfirmYes, clearConfirmNo),
+    );
     clearSeenRow.onclick = () => {
-      clearAllSeen();
-      current?.clearSeenMemory?.();
-      historyCleared = true;
-      clearSeenRow.querySelector('small').textContent = 'Zapamiętano: 0';
-      showNotice('Wyczyszczono historię obejrzanych');
+      clearSeenRow.hidden = true;
+      clearConfirmEl.hidden = false;
+      clearConfirmNo.focus({ preventScroll: true });
     };
 
     const gayRow = makeSwitchRow('Dział /g/ (Gay Bar)', '', gayBarChoice === '1', () => {
@@ -2516,6 +2680,7 @@
         make('div', { className: 'view-pad' }, filterSeg),
         seenRow,
         clearSeenRow,
+        clearConfirmEl,
         make('h3', {}, 'Ochrona NSFW'),
         make('div', { className: 'view-pad' }, nsfwSeg, nsfwDesc),
         gayRow,
@@ -2815,7 +2980,7 @@
       if (!wrote) return false;
       if (!cacheCleared) {
         try {
-          const cachePosts = shown.slice(index, index + 20).map(p => ({ ...p, files: [...p.files] }));
+          const cachePosts = shown.slice(index, index + FEED_CACHE_LIMIT).map(p => ({ ...p, files: [...p.files] }));
           localStorage.setItem('karaFeedCache', JSON.stringify({ at: Date.now(), board, posts: cachePosts }));
         } catch { /* storage off */ }
       }
@@ -2873,6 +3038,8 @@
       }
       loading = true;
       replace(status, message('Wczytywanie…'));
+      if (!shown.length) announce('Wczytywanie…');
+      else if (liveRegion.textContent.includes('Brak połączenia')) liveRegion.textContent = '';
       try {
         let added = 0;
         let emptyPages = 0;
@@ -2954,6 +3121,7 @@
           });
           if (cached.length) {
             addPosts(cached);
+            announce('Brak połączenia. Pokazuję ostatnio zapisane posty.');
             say('Brak połączenia. Pokazuję ostatnio zapisane posty.', 'Spróbuj ponownie', loadMore);
             return;
           }
@@ -2999,7 +3167,7 @@
       tabs.includes(board) ? button('Działy ▾', () => openBoardList(board)) : tab(board, `/${board}/ ▾`, () => openBoardList(board)),
       make('button', { ariaLabel: 'Odśwież', onclick: () => showBoard(board) }, svgIcon('refresh', 18)),
       make('button', { ariaLabel: 'Ustawienia', onclick: () => openView(board) }, svgIcon('settings', 19)),
-      make('button', { ariaLabel: 'Ulubione', onclick: openBooks }, svgIcon('heart', 19))), pullHint);
+      make('button', { ariaLabel: 'Ulubione', onclick: openBooks }, svgIcon('heart', 19))), pullHint, liveRegion);
     let settle;
     feed.el.onscroll = () => { clearTimeout(settle); settle = setTimeout(save, 500); };
     state.destroy = () => {

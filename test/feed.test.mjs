@@ -688,6 +688,8 @@ try {
   await until(`all('.layer').length === 1`);
   assert.ok(await js(`root.textContent.includes('Zapamiętano: 4')`), 'clear row shows seen count');
   await js(`click('Wyczyść historię obejrzanych')`);
+  await until(`all('button').some(b => b.textContent === 'Wyczyść')`);
+  await js(`click('Wyczyść')`);
   await until(`JSON.parse(localStorage.karaSeen || '[]').length === 0 && JSON.parse(localStorage.karaRecentSeen || '[]').length === 0`);
   await js(`click('Zamknij')`);
   await until(`all('.layer').length === 0 && ${kinds} === 'image,text,video,image'`);
@@ -1271,6 +1273,8 @@ try {
   await js(`click('Ustawienia')`);
   await until(`all('.layer').length === 1`);
   await js(`click('Wyczyść historię obejrzanych')`);
+  await until(`all('button').some(b => b.textContent === 'Wyczyść')`);
+  await js(`click('Wyczyść')`);
   await until(`JSON.parse(localStorage.karaRecentSeen || '[]').length === 0`);
   await js(`click('Zamknij')`);
   await until(`all('.layer').length === 0 && all('article').length > 0 && JSON.parse(localStorage.karaRecentSeen || '[]').length === 1`);
@@ -1717,6 +1721,154 @@ try {
   const slidesAt3 = await js(`all('article img').map(i => Boolean(i.getAttribute('src')))`);
   assert.deepEqual(slidesAt3, [false, false, true, true, true, false], `at slide 3 only slides 2..4 should load, got ${JSON.stringify(slidesAt3)}`);
   pages['/s/'] = origS;
+
+  // --- Stage D (2.36) accessibility, reduced motion, clear-history confirm, offline cache limits ---
+
+  // D1. Layers have role=dialog, aria-modal, labels, focus moved on open, Tab trap, and focus restored on close.
+  pages['/s/'] = origS;
+  await js(`click('Odśwież')`);
+  await until(`all('article').length >= 3 && Boolean(root.querySelector('nav'))`);
+  await js(`(() => {
+    const btn = all('nav button').find(b => b.getAttribute('aria-label') === 'Ustawienia');
+    btn.focus();
+    btn.click();
+  })()`);
+  await until(`all('.layer').length === 1`);
+  const settingsDialog = await js(`(() => {
+    const layer = root.querySelector('.layer');
+    const lblId = layer.getAttribute('aria-labelledby');
+    return {
+      role: layer.getAttribute('role'),
+      modal: layer.getAttribute('aria-modal'),
+      heading: lblId ? root.getElementById(lblId)?.textContent : null,
+      focusedInside: layer.contains(root.activeElement),
+    };
+  })()`);
+  assert.deepEqual(settingsDialog, { role: 'dialog', modal: 'true', heading: 'Ustawienia', focusedInside: true }, 'settings layer is an accessible dialog');
+  const tabWrap = await js(`(() => {
+    const layer = root.querySelector('.layer');
+    const sel = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const focusables = [...layer.querySelectorAll(sel)].filter(el => !el.hidden && !el.closest('[hidden]') && el.getClientRects().length > 0);
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    last.focus();
+    last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    const wrappedForward = root.activeElement === first;
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    const wrappedBackward = root.activeElement === last;
+    return { wrappedForward, wrappedBackward };
+  })()`);
+  assert.deepEqual(tabWrap, { wrappedForward: true, wrappedBackward: true }, 'Tab and Shift+Tab trap focus inside topmost layer');
+  await js(`click('Zamknij')`);
+  await until(`all('.layer').length === 0`);
+  assert.equal(await js(`root.activeElement?.getAttribute('aria-label')`), 'Ustawienia', 'focus returns to opening button on close');
+
+  // Stacked layers: thread -> media viewer -> close viewer returns focus into thread -> close thread returns to feed.
+  await js(`(() => { const b = all('article')[0].querySelector('.open'); b.focus(); b.click(); })()`);
+  await until(`all('.layer').length === 1 && all('.thumb').length > 0`);
+  const threadDialog = await js(`(() => {
+    const layer = root.querySelector('.layer');
+    const lblId = layer.getAttribute('aria-labelledby');
+    return { role: layer.getAttribute('role'), modal: layer.getAttribute('aria-modal'), label: lblId ? root.getElementById(lblId)?.textContent : '' };
+  })()`);
+  assert.equal(threadDialog.role, 'dialog');
+  assert.equal(threadDialog.modal, 'true');
+  assert.ok(threadDialog.label.includes('Posty:'), `expected thread heading label, got ${threadDialog.label}`);
+  await js(`(() => { const t = root.querySelector('.thumb'); t.focus(); t.click(); })()`);
+  await until(`all('.layer').length === 2`);
+  const viewerDialog = await js(`(() => {
+    const layer = all('.layer')[1];
+    return { role: layer.getAttribute('role'), modal: layer.getAttribute('aria-modal'), label: layer.getAttribute('aria-label'), focusedInside: layer.contains(root.activeElement) };
+  })()`);
+  assert.deepEqual(viewerDialog, { role: 'dialog', modal: 'true', label: 'Przeglądarka mediów', focusedInside: true }, 'media viewer is an accessible dialog');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 1`);
+  assert.equal(await js(`root.querySelector('.layer').contains(root.activeElement)`), true, 'closing viewer returns focus to thread layer');
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+
+  // Virtualized opener fallback: if opening card was virtualized while layer was open, focus falls back to current card.
+  pages['/s/'] = `<div class="thread">${Array.from({ length: 60 }, (_, i) => post(960 - i, 960 - i, text(`virt ${960 - i}`))).join('')}</div>`;
+  await js(`click('Odśwież')`);
+  await until(`all('article').length === 60 && Boolean(all('article')[0].querySelector('.open'))`);
+  await js(`(() => { const b = all('article')[0].querySelector('.open'); b.focus(); b.click(); })()`);
+  await until(`all('.layer').length === 1`);
+  await js(`(() => { const f = root.querySelector('.feed'); f.scrollTop = 45 * f.clientHeight; })()`);
+  await until(`all('article')[0].dataset.virtual === '1' && !all('article')[45].dataset.virtual`);
+  await js(`history.back()`);
+  await until(`all('.layer').length === 0`);
+  assert.equal(await js(`root.activeElement === all('article')[45]`), true, 'focus falls back to current visible card when opener was virtualized');
+
+  // D2. Single aria-live="polite" region receives showNotice text without duplicate live regions.
+  pages['/s/'] = origS;
+  await js(`(() => { localStorage.removeItem('karaBookmarks'); click('Odśwież'); })()`);
+  await until(`all('article').length >= 3`);
+  assert.equal(await js(`root.querySelectorAll('[aria-live]').length`), 1, 'exactly one aria-live region exists');
+  assert.equal(await js(`root.querySelector('[aria-live]').getAttribute('aria-live')`), 'polite');
+  assert.equal(await js(`root.querySelectorAll('[role="status"], [role="alert"]').length`), 1, 'no duplicate status/alert live regions');
+  await dblTap(0);
+  await until(`all('article')[0].dataset.fav === '1'`);
+  assert.ok(await js(`root.querySelector('[aria-live]').textContent.includes('Dodano do ulubionych')`), 'live region receives favorite notice');
+  await dblTap(0);
+  await until(`!all('article')[0].dataset.fav`);
+
+  // D3. prefers-reduced-motion shortens UI animations/transitions without touching post content .pulse animation.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await js(`matchMedia('(prefers-reduced-motion: reduce)').matches`), true);
+  await js(`click('Ustawienia')`);
+  await until(`all('.layer').length === 1`);
+  const reducedStyles = await js(`({
+    sheetAnim: parseFloat(getComputedStyle(root.querySelector('.sheet')).animationDuration),
+    switchTrans: parseFloat(getComputedStyle(root.querySelector('.switch')).transitionDuration),
+  })`);
+  assert.ok(reducedStyles.sheetAnim <= 0.001, `expected sheet animation reduced, got ${reducedStyles.sheetAnim}s`);
+  assert.ok(reducedStyles.switchTrans <= 0.001, `expected switch transition reduced, got ${reducedStyles.switchTrans}s`);
+  await js(`click('Zamknij')`);
+  await until(`all('.layer').length === 0`);
+  const pulseDur = await js(`(() => { const p = root.querySelector('.pulse'); return p ? getComputedStyle(p).animationDuration : null; })()`);
+  assert.equal(pulseDur, '5s', 'post content .pulse animation is untouched by reduced-motion UI rules');
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+
+  // D4. Clearing watched history requires confirmation; Cancel preserves history, Confirm clears it.
+  await js(`localStorage.karaSeen = JSON.stringify(['s:1', 's:2'])`);
+  await js(`click('Ustawienia')`);
+  await until(`all('.layer').length === 1`);
+  await js(`click('Wyczyść historię obejrzanych')`);
+  await until(`all('button').some(b => b.textContent === 'Wyczyść') && all('button').some(b => b.textContent === 'Anuluj')`);
+  assert.equal(await js(`JSON.parse(localStorage.karaSeen || '[]').length`), 2, 'clicking clear row alone does not erase history');
+  await js(`click('Anuluj')`);
+  await until(`!all('button').some(b => b.textContent === 'Wyczyść' && !b.closest('[hidden]'))`);
+  assert.equal(await js(`JSON.parse(localStorage.karaSeen || '[]').length`), 2, 'canceling confirmation preserves history');
+  await js(`click('Wyczyść historię obejrzanych')`);
+  await until(`all('button').some(b => b.textContent === 'Wyczyść')`);
+  await js(`click('Wyczyść')`);
+  await until(`JSON.parse(localStorage.karaSeen || '[]').length === 0`);
+  assert.ok(await js(`root.querySelector('[aria-live]').textContent.includes('Wyczyszczono historię obejrzanych')`), 'clear confirmation announces notice');
+  await js(`click('Zamknij')`);
+  await until(`all('.layer').length === 0`);
+
+  // D5. Offline cache rejects entries older than 12 h and caps fallback posts to 20.
+  offline = true;
+  await js(`(() => {
+    const oldAt = Date.now() - 13 * 60 * 60 * 1000;
+    const sample = [{ id: '1', op: true, files: [], html: 'stary cache', thread: location.origin + '/s/res/1.html', board: 's', time: '26/12/2026', stamp: 1, nsfw: false, spoiler: false }];
+    localStorage.setItem('karaFeedCache', JSON.stringify({ at: oldAt, board: 's', posts: sample }));
+    localStorage.removeItem('karaFeedPlace3');
+    click('Odśwież');
+  })()`);
+  await until(`root.textContent.includes('Brak połączenia z serwerem')`);
+  assert.equal(await js(`all('article').length`), 0, 'expired offline cache (>12h) is ignored');
+  await js(`(() => {
+    localStorage.removeItem('karaFeedCache');
+    const many = Array.from({ length: 30 }, (_, i) => ({
+      id: String(2000 + i), op: true, files: [], html: 'offline ' + i, thread: location.origin + '/s/res/' + (2000 + i) + '.html', board: 's', time: '26/12/2026', stamp: 2000 + i, nsfw: false, spoiler: false,
+    }));
+    localStorage.setItem('karaFeedPlace3', JSON.stringify({ at: Date.now(), board: 's', page: 0, pages: [], posts: many, index: 0, thread: null }));
+    click('Odśwież');
+  })()`);
+  await until(`root.textContent.includes('Pokazuję ostatnio zapisane') && all('article').length > 0`);
+  assert.equal(await js(`all('article').length`), 20, 'offline fallback from SAVED is capped at 20 posts');
+  offline = false;
 
   console.log('feed test passed');
 } finally {
