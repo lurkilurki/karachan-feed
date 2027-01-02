@@ -45,15 +45,13 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
-private const val START = "https://karachan.org/s/"
+private const val START = DeepLinkPolicy.START_URL
 private const val HELD_URL = "heldUrl"
-private val SITE_ORIGINS = setOf("https://karachan.org", "https://www.karachan.org")
+private val SITE_ORIGINS = DeepLinkPolicy.SITE_ORIGINS
 private const val CRASH_WINDOW_MS = 60_000L
 private const val MAX_CRASH_RECREATES = 3
 private const val OFFICIAL_CERT_SHA256 = "d820955a1844683932131207f7dc13e6d1fd2764a9dfe55bee9d81d42546b676"
-private val WHITESPACE = Regex("\\s+")
 
 private enum class PendingInstallState {
     NONE,
@@ -61,12 +59,8 @@ private enum class PendingInstallState {
     FROM_PERMISSION_SETTINGS,
 }
 
-private fun isSite(uri: Uri): Boolean {
-    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
-    val host = uri.host?.lowercase(Locale.ROOT) ?: return false
-    if (uri.userInfo != null) return false
-    return (uri.port == -1 || uri.port == 443) && "$scheme://$host" in SITE_ORIGINS
-}
+private fun isSite(uri: Uri): Boolean =
+    DeepLinkPolicy.isSiteParts(uri.scheme, uri.host, uri.userInfo, uri.port)
 
 class MainActivity : Activity() {
     private lateinit var web: WebView
@@ -240,15 +234,17 @@ class MainActivity : Activity() {
                     webDestroyed = true
                     frame.removeView(view)
                     view.destroy()
-                    if (isFinishing || isDestroyed) return true
-                    if (updateDownloadRunning.get()) {
-                        recreateAfterDownload = true
-                        return true
-                    }
-                    if (shouldThrottleRendererRecreate(detail.didCrash())) {
-                        showRendererCrashDialog()
-                    } else {
-                        recreate() // feed.js returns to the saved place
+                    when (
+                        WebViewHelpers.decideRendererRecovery(
+                            isFinishingOrDestroyed = isFinishing || isDestroyed,
+                            updateDownloadRunning = updateDownloadRunning.get(),
+                            evaluateThrottle = { shouldThrottleRendererRecreate(detail.didCrash()) },
+                        )
+                    ) {
+                        RendererRecoveryAction.IGNORE -> Unit
+                        RendererRecoveryAction.DEFER_RECREATE_AFTER_DOWNLOAD -> recreateAfterDownload = true
+                        RendererRecoveryAction.SHOW_CRASH_DIALOG -> showRendererCrashDialog()
+                        RendererRecoveryAction.RECREATE_NOW -> recreate() // feed.js returns to the saved place
                     }
                     return true
                 }
@@ -360,7 +356,11 @@ class MainActivity : Activity() {
             }
         }
         // After a restart feed.js returns to the saved place; the link that once opened the app is old by then.
-        heldUrl = if (savedInstanceState == null) launchUrl() else savedInstanceState.getString(HELD_URL) ?: START
+        heldUrl = DeepLinkPolicy.resolveInitialHeldUrl(
+            hasSavedInstanceState = savedInstanceState != null,
+            savedHeldUrl = savedInstanceState?.getString(HELD_URL),
+            launchUrl = ::launchUrl,
+        )
         val currentVersion = currentVersionName()
         val savedUpdate = if (currentVersion != null) UpdateChecker.getRequiredUpdate(prefs, currentVersion) else null
         requiredUpdate = savedUpdate
@@ -371,14 +371,19 @@ class MainActivity : Activity() {
 
     /** Nothing loads or plays behind an update that cannot be skipped. */
     private fun syncPageWithUpdate() {
-        if (webDestroyed) return
-        if (requiredUpdate != null && isOfficialBuild) {
+        val decision = DeepLinkPolicy.evaluateSyncPageWithUpdate(
+            webDestroyed = webDestroyed,
+            isMandatoryUpdateBlocking = requiredUpdate != null && isOfficialBuild,
+            resumed = resumed,
+            heldUrl = heldUrl,
+        )
+        heldUrl = decision.remainingHeldUrl
+        if (decision.pauseWeb) {
             web.onPause()
             return
         }
-        if (resumed) web.onResume()
-        heldUrl?.let {
-            heldUrl = null
+        if (decision.resumeWeb) web.onResume()
+        decision.urlToLoad?.let {
             lastMainFrameUrl = it
             web.loadUrl(it)
         }
@@ -693,31 +698,43 @@ class MainActivity : Activity() {
 
     /** Launcher opens the board. A karachan.org link from outside opens that exact page. */
     private fun launchUrl(): String {
-        if (intent?.action != Intent.ACTION_VIEW) return START
-        val data = intent?.data ?: return START
-        return if (isSite(data)) data.toString() else START
+        val data = intent?.data
+        return DeepLinkPolicy.resolveLaunchUrl(
+            isActionView = intent?.action == Intent.ACTION_VIEW,
+            dataUrl = data?.toString(),
+            dataIsSite = data != null && isSite(data),
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        if (intent.action != Intent.ACTION_VIEW) return
-        val data = intent.data ?: return
-        if (webViewUnavailable || !isSite(data) || isFinishing || isDestroyed) return
-        if (!webDestroyed && !(isOfficialBuild && requiredUpdate != null)) {
+        val data = intent.data
+        val decision = DeepLinkPolicy.evaluateNewIntent(
+            isActionView = intent.action == Intent.ACTION_VIEW,
+            dataUrl = data?.toString(),
+            dataIsSite = data != null && isSite(data),
+            webViewUnavailable = webViewUnavailable,
+            isFinishingOrDestroyed = isFinishing || isDestroyed,
+            webDestroyed = webDestroyed,
+            isMandatoryUpdateBlocking = isOfficialBuild && requiredUpdate != null,
+            updateDownloadRunning = updateDownloadRunning.get(),
+            hasPendingInstall = pendingInstallState != PendingInstallState.NONE,
+            errorDialogShowing = errorDialog?.isShowing == true,
+        )
+        if (!decision.accept) return
+        if (decision.dismissErrorDialog) {
             errorDialog?.dismiss()
             errorDialog = null
         }
-        heldUrl = data.toString() // after a crash the next activity opens it
-        if (webDestroyed && !updateDownloadRunning.get() &&
-            pendingInstallState == PendingInstallState.NONE && errorDialog?.isShowing != true
-        ) {
-            recreateAfterDownload = false
+        heldUrl = decision.newHeldUrl // after a crash the next activity opens it
+        if (decision.shouldRecreateNow) {
+            if (decision.clearRecreateAfterDownload) recreateAfterDownload = false
             recreate()
             return
         }
-        syncPageWithUpdate()
+        if (decision.shouldSyncPageWithUpdate) syncPageWithUpdate()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -746,27 +763,15 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun shouldThrottleRendererRecreate(didCrash: Boolean): Boolean {
-        val now = SystemClock.elapsedRealtime()
-        val key = if (didCrash) "renderer_crashes" else "renderer_kills"
-        val otherKey = if (didCrash) "renderer_kills" else "renderer_crashes"
-        val currentBoot = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
-        val savedBoot = prefs.getInt("renderer_boot_count", -1)
-        val result = WebViewHelpers.evaluateCrashThrottle(
-            savedTimestamps = prefs.getString(key, ""),
-            savedBootCount = savedBoot,
-            currentBootCount = currentBoot,
-            nowElapsedMs = now,
+    private fun shouldThrottleRendererRecreate(didCrash: Boolean): Boolean =
+        WebViewHelpers.recordRendererTermination(
+            prefs = prefs,
+            didCrash = didCrash,
+            currentBootCount = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1),
+            nowElapsedMs = SystemClock.elapsedRealtime(),
             windowMs = CRASH_WINDOW_MS,
             maxRecreates = MAX_CRASH_RECREATES,
         )
-        val editor = prefs.edit().putString(key, result.updatedTimestamps)
-        if (result.bootChanged) {
-            editor.remove(otherKey).putInt("renderer_boot_count", currentBoot)
-        }
-        editor.apply()
-        return result.shouldThrottle
-    }
 
     private fun handleWebViewUnavailable() {
         webDestroyed = true
@@ -817,7 +822,7 @@ class MainActivity : Activity() {
         errorDialog = AlertDialog.Builder(this)
             .setMessage("Silnik przeglądarki wielokrotnie się zawiesił.")
             .setPositiveButton("Uruchom ponownie") { _, _ ->
-                prefs.edit().remove("renderer_crashes").remove("renderer_kills").apply()
+                WebViewHelpers.clearRendererCrashHistory(prefs)
                 errorDialog = null
                 recreate()
             }
@@ -902,93 +907,72 @@ class MainActivity : Activity() {
 
     /** Page-driven vibration, confirmation, theme, updates, and link settings. Same token rule as MediaSaver. */
     inner class Host {
-        private val tokenBytes = saveToken.toByteArray(Charsets.UTF_8)
-        private val lastToast = AtomicLong(0L)
-        private val lastHaptic = AtomicLong(0L)
-        private val lastSetTheme = AtomicLong(0L)
-        private val lastCheckUpdates = AtomicLong(0L)
-        private val lastOpenLinkSettings = AtomicLong(0L)
-
-        private fun valid(token: String?): Boolean {
-            if (token.isNullOrEmpty()) return false
-            return MessageDigest.isEqual(tokenBytes, token.toByteArray(Charsets.UTF_8))
-        }
-
-        private fun allowRate(last: AtomicLong, minGapMs: Long): Boolean {
-            val now = SystemClock.uptimeMillis()
-            while (true) {
-                val prev = last.get()
-                if (prev != 0L && now - prev < minGapMs) return false
-                if (last.compareAndSet(prev, now)) return true
-            }
-        }
-
-        @JavascriptInterface
-        fun haptic(token: String?) {
-            if (!valid(token) || !allowRate(lastHaptic, 50L)) return
-            runOnUiThread {
-                if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
-                web.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-            }
-        }
-
-        @JavascriptInterface
-        fun toast(token: String?, message: String?) {
-            if (!valid(token) || message == null) return
-            val clean = message.replace(WHITESPACE, " ").trim().take(80)
-            if (clean.isEmpty() || !allowRate(lastToast, 400L)) return
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    Toast.makeText(this@MainActivity, clean, Toast.LENGTH_SHORT).show()
+        private val bridge = HostBridge(
+            expectedToken = saveToken,
+            nowMs = { SystemClock.uptimeMillis() },
+            isSystemDarkProvider = { this@MainActivity.isSystemDark() },
+            onHaptic = {
+                runOnUiThread {
+                    if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
+                    web.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 }
-            }
-        }
+            },
+            onToast = { clean ->
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this@MainActivity, clean, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onSetTheme = { clean ->
+                runOnUiThread {
+                    if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
+                    val prev = prefs.getString("theme", "auto")
+                    if (prev == clean) return@runOnUiThread
+                    prefs.edit().putString("theme", clean).apply()
+                    colorBars()
+                }
+            },
+            onCheckUpdates = {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) checkForUpdates(manual = true)
+                }
+            },
+            onOpenLinkSettings = {
+                val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
+                } else {
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    try {
+                        startActivity(Intent(action, Uri.parse("package:$packageName")))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(this@MainActivity, "Brak tego ekranu w ustawieniach telefonu", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
 
         @JavascriptInterface
-        fun setTheme(token: String?, name: String?) {
-            if (!valid(token) || !allowRate(lastSetTheme, 200L)) return
-            val clean = when (name) {
-                "auto", "roach", "roach-dark", "stars" -> name
-                else -> "auto"
-            }
-            runOnUiThread {
-                if (webDestroyed || isFinishing || isDestroyed) return@runOnUiThread
-                val prev = prefs.getString("theme", "auto")
-                if (prev == clean) return@runOnUiThread
-                prefs.edit().putString("theme", clean).apply()
-                colorBars()
-            }
-        }
+        fun haptic(token: String?) = bridge.haptic(token)
 
         @JavascriptInterface
-        fun isSystemDark(token: String?): Boolean = valid(token) && this@MainActivity.isSystemDark()
+        fun toast(token: String?, message: String?) = bridge.toast(token, message)
 
         @JavascriptInterface
-        fun checkUpdates(token: String?) {
-            if (!valid(token) || !allowRate(lastCheckUpdates, 1000L)) return
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) checkForUpdates(manual = true)
-            }
-        }
+        fun setTheme(token: String?, name: String?) = bridge.setTheme(token, name)
+
+        @JavascriptInterface
+        fun isSystemDark(token: String?): Boolean = bridge.isSystemDark(token)
+
+        @JavascriptInterface
+        fun checkUpdates(token: String?) = bridge.checkUpdates(token)
 
         /** Android 12+ sends site links to the browser until the user allows them here; only the site's owner could verify them. */
         @JavascriptInterface
-        fun openLinkSettings(token: String?) {
-            if (!valid(token) || !allowRate(lastOpenLinkSettings, 1000L)) return
-            val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
-            } else {
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS
-            }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                try {
-                    startActivity(Intent(action, Uri.parse("package:$packageName")))
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(this@MainActivity, "Brak tego ekranu w ustawieniach telefonu", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+        fun openLinkSettings(token: String?) = bridge.openLinkSettings(token)
     }
 
     override fun onPause() {
