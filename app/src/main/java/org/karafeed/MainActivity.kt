@@ -234,15 +234,17 @@ class MainActivity : Activity() {
                     webDestroyed = true
                     frame.removeView(view)
                     view.destroy()
-                    if (isFinishing || isDestroyed) return true
-                    if (updateDownloadRunning.get()) {
-                        recreateAfterDownload = true
-                        return true
-                    }
-                    if (shouldThrottleRendererRecreate(detail.didCrash())) {
-                        showRendererCrashDialog()
-                    } else {
-                        recreate() // feed.js returns to the saved place
+                    when (
+                        WebViewHelpers.decideRendererRecovery(
+                            isFinishingOrDestroyed = isFinishing || isDestroyed,
+                            updateDownloadRunning = updateDownloadRunning.get(),
+                            evaluateThrottle = { shouldThrottleRendererRecreate(detail.didCrash()) },
+                        )
+                    ) {
+                        RendererRecoveryAction.IGNORE -> Unit
+                        RendererRecoveryAction.DEFER_RECREATE_AFTER_DOWNLOAD -> recreateAfterDownload = true
+                        RendererRecoveryAction.SHOW_CRASH_DIALOG -> showRendererCrashDialog()
+                        RendererRecoveryAction.RECREATE_NOW -> recreate() // feed.js returns to the saved place
                     }
                     return true
                 }
@@ -761,27 +763,15 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun shouldThrottleRendererRecreate(didCrash: Boolean): Boolean {
-        val now = SystemClock.elapsedRealtime()
-        val key = if (didCrash) "renderer_crashes" else "renderer_kills"
-        val otherKey = if (didCrash) "renderer_kills" else "renderer_crashes"
-        val currentBoot = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
-        val savedBoot = prefs.getInt("renderer_boot_count", -1)
-        val result = WebViewHelpers.evaluateCrashThrottle(
-            savedTimestamps = prefs.getString(key, ""),
-            savedBootCount = savedBoot,
-            currentBootCount = currentBoot,
-            nowElapsedMs = now,
+    private fun shouldThrottleRendererRecreate(didCrash: Boolean): Boolean =
+        WebViewHelpers.recordRendererTermination(
+            prefs = prefs,
+            didCrash = didCrash,
+            currentBootCount = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1),
+            nowElapsedMs = SystemClock.elapsedRealtime(),
             windowMs = CRASH_WINDOW_MS,
             maxRecreates = MAX_CRASH_RECREATES,
         )
-        val editor = prefs.edit().putString(key, result.updatedTimestamps)
-        if (result.bootChanged) {
-            editor.remove(otherKey).putInt("renderer_boot_count", currentBoot)
-        }
-        editor.apply()
-        return result.shouldThrottle
-    }
 
     private fun handleWebViewUnavailable() {
         webDestroyed = true
@@ -832,7 +822,7 @@ class MainActivity : Activity() {
         errorDialog = AlertDialog.Builder(this)
             .setMessage("Silnik przeglądarki wielokrotnie się zawiesił.")
             .setPositiveButton("Uruchom ponownie") { _, _ ->
-                prefs.edit().remove("renderer_crashes").remove("renderer_kills").apply()
+                WebViewHelpers.clearRendererCrashHistory(prefs)
                 errorDialog = null
                 recreate()
             }
