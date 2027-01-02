@@ -642,6 +642,7 @@
     :host(.blur-media) .thumb:not(.unblur) > img { filter: blur(18px) brightness(0.6); transform: scale(1.12); }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .layer:focus { outline: none; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   `);
   root.adoptedStyleSheets = [css];
   const syncBlur = () => {
@@ -673,6 +674,26 @@
     event.preventDefault();
     event.stopPropagation();
   }, true);
+  const liveRegion = make('div', { className: 'sr-only' });
+  liveRegion.setAttribute('role', 'status');
+  liveRegion.setAttribute('aria-live', 'polite');
+  liveRegion.setAttribute('aria-atomic', 'true');
+  let announceTimer = 0;
+  function announce(text) {
+    const msg = String(text || '').trim();
+    if (!msg) return;
+    if (!liveRegion.isConnected) root.append(liveRegion);
+    clearTimeout(announceTimer);
+    if (liveRegion.textContent === msg) {
+      liveRegion.textContent = '';
+      announceTimer = setTimeout(() => {
+        if (!liveRegion.isConnected) root.append(liveRegion);
+        liveRegion.textContent = msg;
+      }, 16);
+    } else {
+      liveRegion.textContent = msg;
+    }
+  }
   let noticeTimer = 0;
   let noticeEl = null;
   function showNotice(text) {
@@ -681,6 +702,7 @@
     const el = noticeEl = make('div', { className: 'pill' }, text);
     el.style.zIndex = '20';
     root.append(el);
+    announce(text);
     noticeTimer = setTimeout(() => {
       if (noticeEl === el) { el.remove(); noticeEl = null; }
     }, 2400);
@@ -1828,6 +1850,7 @@
       }
       inFlight = true;
       replace(list, make('div', { className: 'row' }, 'Wczytywanie wątku…'));
+      announce('Wczytywanie wątku…');
       try {
         const fetched = parsePosts(await fetchDoc(targetUrl.href, layer.abort.signal), targetUrl.href);
         if (layer.abort.signal.aborted || !layer.isConnected) return;
@@ -1891,6 +1914,7 @@
         if (quotedId) jump(quotedId);
       } catch (error) {
         if (layer.abort.signal.aborted || !layer.isConnected) return;
+        announce(`Nie udało się wczytać wątku (${error.message}).`);
         replace(list, make('div', { className: 'row' }, `Nie udało się wczytać wątku (${error.message}).`,
           // After an expired browser check only a real page load helps; /s/ then returns to the same post and thread.
           button('Spróbuj ponownie', error.status === 403 ? () => { if (current?.save()) location.replace('/s/'); else location.reload(); } : load)));
@@ -2968,6 +2992,7 @@
       }
       loading = true;
       replace(status, message('Wczytywanie…'));
+      if (!shown.length) announce('Wczytywanie…');
       try {
         let added = 0;
         let emptyPages = 0;
@@ -3049,6 +3074,7 @@
           });
           if (cached.length) {
             addPosts(cached);
+            announce('Brak połączenia. Pokazuję ostatnio zapisane posty.');
             say('Brak połączenia. Pokazuję ostatnio zapisane posty.', 'Spróbuj ponownie', loadMore);
             return;
           }
@@ -3094,7 +3120,7 @@
       tabs.includes(board) ? button('Działy ▾', () => openBoardList(board)) : tab(board, `/${board}/ ▾`, () => openBoardList(board)),
       make('button', { ariaLabel: 'Odśwież', onclick: () => showBoard(board) }, svgIcon('refresh', 18)),
       make('button', { ariaLabel: 'Ustawienia', onclick: () => openView(board) }, svgIcon('settings', 19)),
-      make('button', { ariaLabel: 'Ulubione', onclick: openBooks }, svgIcon('heart', 19))), pullHint);
+      make('button', { ariaLabel: 'Ulubione', onclick: openBooks }, svgIcon('heart', 19))), pullHint, liveRegion);
     let settle;
     feed.el.onscroll = () => { clearTimeout(settle); settle = setTimeout(save, 500); };
     state.destroy = () => {
