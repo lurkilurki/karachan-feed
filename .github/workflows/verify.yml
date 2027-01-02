@@ -36,6 +36,17 @@ jobs:
           path: build/reports/feed-test.log
           if-no-files-found: warn
 
+  release-script:
+    name: Release script self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Stubbed apksigner/aapt2, no Android SDK or APK needed.
+      - run: bash scripts/test-verify-release.sh
+
   android:
     name: Android build
     runs-on: ubuntu-latest
