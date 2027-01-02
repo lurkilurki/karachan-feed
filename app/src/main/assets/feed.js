@@ -713,7 +713,11 @@
     root.append(el);
     announce(text);
     noticeTimer = setTimeout(() => {
-      if (noticeEl === el) { el.remove(); noticeEl = null; }
+      if (noticeEl === el) {
+        el.remove();
+        noticeEl = null;
+        if (liveRegion.textContent === String(text || '').trim()) liveRegion.textContent = '';
+      }
     }, 2400);
   }
   const mount = () => document.documentElement?.append(host);
@@ -3035,6 +3039,7 @@
       loading = true;
       replace(status, message('Wczytywanie…'));
       if (!shown.length) announce('Wczytywanie…');
+      else if (liveRegion.textContent.includes('Brak połączenia')) liveRegion.textContent = '';
       try {
         let added = 0;
         let emptyPages = 0;
